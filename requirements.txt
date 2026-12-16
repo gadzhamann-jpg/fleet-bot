@@ -1,0 +1,5 @@
+aiogram>=3.13,<4
+SQLAlchemy[asyncio]>=2.0,<3
+asyncpg>=0.29
+aiosqlite>=0.20
+openpyxl>=3.1
