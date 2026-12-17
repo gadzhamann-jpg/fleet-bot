@@ -10,7 +10,7 @@ import datetime as dt
 from enum import StrEnum
 
 from sqlalchemy import (
-    BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, func,
+    BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -43,6 +43,11 @@ class ChargeTo(StrEnum):
     DRIVER = "driver"      # driver's fault, to be collected from the driver
 
 
+class Currency(StrEnum):
+    UAH = "UAH"
+    USD = "USD"
+
+
 class Role(StrEnum):
     OWNER = "owner"        # fleet owner/manager (Andriy)
     MANAGER = "manager"    # helper with full rights
@@ -67,6 +72,8 @@ class Fleet(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     default_fee_per_car: Mapped[int] = mapped_column(Integer, default=1000)  # UAH / month
+    # Used only for estimates (payback, "≈" totals). Money itself is kept in its own currency.
+    usd_rate: Mapped[float] = mapped_column(Float, default=45.0, server_default="45")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -136,6 +143,7 @@ class Rental(Base):
     end_date: Mapped[dt.date | None] = mapped_column(Date)  # None = still renting
     rent_amount: Mapped[int] = mapped_column(Integer)       # UAH per period
     period: Mapped[str] = mapped_column(String(10), default=RentPeriod.WEEK)
+    currency: Mapped[str] = mapped_column(String(3), default=Currency.UAH, server_default="UAH")
     deposit: Mapped[int | None] = mapped_column(Integer)    # "Залог", UAH
     car: Mapped[Car] = relationship(back_populates="rentals")
     driver: Mapped[Driver] = relationship()
@@ -150,6 +158,7 @@ class Payment(Base):
     driver_id: Mapped[int | None] = mapped_column(ForeignKey("drivers.id"))
     date: Mapped[dt.date] = mapped_column(Date, index=True)
     amount: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default=Currency.UAH, server_default="UAH")
     method: Mapped[str] = mapped_column(String(10), default=PayMethod.CASH)
     note: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(20), default="bot")  # bot / import
@@ -187,7 +196,15 @@ class Payout(Base):
     expenses: Mapped[int] = mapped_column(Integer)
     fee: Mapped[int] = mapped_column(Integer)
     amount: Mapped[int] = mapped_column(Integer)  # actually paid
+    currency: Mapped[str] = mapped_column(String(3), default=Currency.UAH, server_default="UAH")
     paid_at: Mapped[dt.date] = mapped_column(Date)
     note: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     investor: Mapped[Investor] = relationship()
+
+
+class Meta(Base):
+    """Key-value flags, e.g. which one-time data fixes already ran."""
+    __tablename__ = "meta"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text)

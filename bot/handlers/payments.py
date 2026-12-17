@@ -13,7 +13,7 @@ from ..keyboards import BTN_PAY, DATE_KB, METHOD_KB, amount_kb, car_picker, ikb
 from ..models import Payment, PayMethod
 from ..services import current_rental, find_cars, get_car, list_cars
 from ..texts import fmt_date
-from ..util import money, parse_amount, parse_user_date
+from ..util import is_usd, money, parse_amount, parse_user_date
 from .common import today
 
 router = Router(name="payments")
@@ -65,35 +65,60 @@ async def _ask_amount(msg: Message, state: FSMContext, car_id: int, edit=False):
     async with Session() as s:
         car = await get_car(s, car_id)
     r = current_rental(car)
-    await state.update_data(car_id=car_id, driver_id=r.driver_id if r else None)
+    cur = r.currency if r else "UAH"
+    await state.update_data(car_id=car_id, driver_id=r.driver_id if r else None, currency=cur)
     await state.set_state(PayFlow.amount)
-    who = f"\nВодій: {e(r.driver.name)}" if r else ""
-    suggest = [r.rent_amount, r.rent_amount * 2] if r and r.rent_amount else []
-    text = f"🚗 <b>{e(car.plate)}</b> {e(car.model)}{who}\n\nСкільки отримали? Оберіть або напишіть суму."
-    kb = amount_kb(suggest)
+    text, kb = _amount_prompt(car, r, cur)
     if edit:
         await msg.edit_text(text, reply_markup=kb)
     else:
         await msg.answer(text, reply_markup=kb)
 
 
+def _amount_prompt(car, r, cur: str):
+    who = f"\nВодій: {e(r.driver.name)}" if r else ""
+    same = r and r.rent_amount and r.currency == cur
+    suggest = [r.rent_amount, r.rent_amount * 2] if same else []
+    cur_name = "доларах ($)" if cur == "USD" else "гривнях"
+    text = (f"🚗 <b>{e(car.plate)}</b> {e(car.model)}{who}\n\n"
+            f"Скільки отримали в <b>{cur_name}</b>? Оберіть або напишіть суму.")
+    other = ("💱 Отримав у гривнях", "cur:UAH") if cur == "USD" else ("💱 Отримав у доларах", "cur:USD")
+    return text, amount_kb(suggest, cur, extra=other)
+
+
+@router.callback_query(PayFlow.amount, F.data.startswith("cur:"))
+async def pay_currency(c: CallbackQuery, state: FSMContext):
+    await c.answer()
+    cur = c.data.split(":")[1]
+    await state.update_data(currency=cur)
+    d = await state.get_data()
+    async with Session() as s:
+        car = await get_car(s, d["car_id"])
+    text, kb = _amount_prompt(car, current_rental(car), cur)
+    await c.message.edit_text(text, reply_markup=kb)
+
+
 @router.callback_query(PayFlow.amount, F.data.startswith("amt:"))
 async def pay_amount_cb(c: CallbackQuery, state: FSMContext):
     await c.answer()
-    await state.update_data(amount=int(c.data.split(":")[1]))
+    amt = int(c.data.split(":")[1])
+    await state.update_data(amount=amt)
     await state.set_state(PayFlow.method)
-    await c.message.edit_text(f"Сума: <b>{money(int(c.data.split(':')[1]))}</b>\nЯк заплатив?",
-                              reply_markup=METHOD_KB)
+    cur = (await state.get_data()).get("currency", "UAH")
+    await c.message.edit_text(f"Сума: <b>{money(amt, cur)}</b>\nЯк заплатив?", reply_markup=METHOD_KB)
 
 
 @router.message(PayFlow.amount, F.text)
 async def pay_amount_text(m: Message, state: FSMContext):
     amt = parse_amount(m.text)
     if not amt or amt <= 0 or amt > 1_000_000:
-        return await m.answer("Напишіть суму числом, напр. 6000")
+        return await m.answer("Напишіть суму числом, напр. 6000 (або 500$ для доларів)")
+    if is_usd(m.text):
+        await state.update_data(currency="USD")
     await state.update_data(amount=amt)
     await state.set_state(PayFlow.method)
-    await m.answer(f"Сума: <b>{money(amt)}</b>\nЯк заплатив?", reply_markup=METHOD_KB)
+    cur = (await state.get_data()).get("currency", "UAH")
+    await m.answer(f"Сума: <b>{money(amt, cur)}</b>\nЯк заплатив?", reply_markup=METHOD_KB)
 
 
 @router.callback_query(PayFlow.method, F.data.startswith("m:"))
@@ -125,13 +150,14 @@ async def _save(msg: Message, state: FSMContext, fleet_id: int, d: dt.date, uid:
     await state.clear()
     async with Session() as s:
         p = Payment(fleet_id=fleet_id, car_id=data["car_id"], driver_id=data.get("driver_id"),
-                    date=d, amount=data["amount"], method=data.get("method", PayMethod.CASH),
+                    date=d, amount=data["amount"], currency=data.get("currency", "UAH"),
+                    method=data.get("method", PayMethod.CASH),
                     created_by=uid)
         s.add(p)
         await s.commit()
         car = await get_car(s, data["car_id"])
     text = (f"✅ Оплату записано\n🚗 <b>{e(car.plate)}</b> {e(car.model)}\n"
-            f"{money(p.amount)} · {'💳 картка' if p.method == 'card' else '💵 готівка'} · {fmt_date(d)}")
+            f"{money(p.amount, p.currency)} · {'💳 картка' if p.method == 'card' else '💵 готівка'} · {fmt_date(d)}")
     kb = ikb([[("↩️ Скасувати запис", f"undo:pay:{p.id}"), ("🚗 Картка авто", f"car:{car.id}")]])
     if edit:
         await msg.edit_text(text, reply_markup=kb)
@@ -140,7 +166,7 @@ async def _save(msg: Message, state: FSMContext, fleet_id: int, d: dt.date, uid:
 
 
 # Quick entry: "4600 6000" or "4600 6000 картка"
-QUICK_RE = re.compile(r"^\s*([A-Za-zА-Яа-яІіЇїЄє]{0,2}\s?\d{4}\s?[A-Za-zА-Яа-яІіЇїЄє]{0,2})\s+(\d[\d\s]*[кk]?)\s*(карт\w*|кеш|готів\w*|нал\w*)?\s*$")
+QUICK_RE = re.compile(r"^\s*([A-Za-zА-Яа-яІіЇїЄє]{0,2}\s?\d{4}\s?[A-Za-zА-Яа-яІіЇїЄє]{0,2})\s+(\$?\s?\d[\d\s]*[кk]?\s?(?:\$|дол\w*|usd)?)\s*(карт\w*|кеш|готів\w*|нал\w*)?\s*$", re.I)
 
 
 @router.message(StateFilter(None), F.text.regexp(QUICK_RE))
@@ -153,13 +179,15 @@ async def quick_pay(m: Message, state: FSMContext, fleet_id: int):
         return await m.answer("Не знайшов авто за цим номером. Натисніть 💰 Оплата.")
     car = found[0]
     r = current_rental(car)
-    method = "card" if (mt.group(3) or "").startswith("карт") else "cash"
+    method = "card" if (mt.group(3) or "").lower().startswith("карт") else "cash"
+    cur = "USD" if is_usd(mt.group(2)) else "UAH"
     await state.clear()
-    await state.update_data(car_id=car.id, driver_id=r.driver_id if r else None, amount=amt, method=method)
+    await state.update_data(car_id=car.id, driver_id=r.driver_id if r else None, amount=amt,
+                            method=method, currency=cur)
     await state.set_state(PayFlow.date)
     who = f" · {e(r.driver.name)}" if r else ""
     await m.answer(f"💰 <b>{e(car.plate)}</b> {e(car.model)}{who}\n"
-                   f"{money(amt)} · {'💳 картка' if method == 'card' else '💵 готівка'}\n\nКоли отримали?",
+                   f"{money(amt, cur)} · {'💳 картка' if method == 'card' else '💵 готівка'}\n\nКоли отримали?",
                    reply_markup=DATE_KB)
 
 

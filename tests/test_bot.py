@@ -94,12 +94,11 @@ class Harness:
 @pytest.fixture
 async def h():
     from bot import db
-    from bot.main import build_dispatcher, seed_if_empty
+    from bot.main import build_dispatcher, prepare_db
     from bot.models import Base
     async with db.engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
-    fleet_id = await db.init_db()
-    await seed_if_empty(fleet_id)
+    fleet_id = await prepare_db()
     global _DP
     if _DP is None:
         _DP = build_dispatcher(fleet_id)
@@ -214,3 +213,65 @@ async def test_alert_digest_mentions_expired_insurance(h):
         fid = (await s.execute(select(Fleet.id))).scalar()
     d = await build_digest(fid, dt.date(2026, 12, 16))
     assert d and "KA 6200 TE" in d and "закінчилась" in d
+
+
+async def _car(plate):
+    from bot.db import Session
+    from bot.models import Car
+    from bot.services import get_car
+    async with Session() as s:
+        cid = (await s.execute(select(Car.id).where(Car.plate == plate))).scalar_one()
+        return await get_car(s, cid)
+
+
+async def test_rent_terms_fix_lexus_mazda_usd(h):
+    from bot.services import current_rental
+    for plate in ("KA 3830 EC", "KA 1421 MH"):
+        r = current_rental(await _car(plate))
+        assert (r.currency, r.period, r.rent_amount) == ("USD", "month", 500)
+    t = await h.text("3830")
+    assert "$500/міс" in t
+
+
+async def test_usd_payment_menu_and_quick(h):
+    await h.text("💰 Оплата")
+    await h.text("3830")
+    assert "доларах" in h.bot.session.texts()[-1]
+    await h.click("amt:500")
+    await h.click("m:cash")
+    t = await h.click("d:0")
+    assert "$500" in t
+    t = await h.text("1421 520$")
+    assert "$520" in t
+    t = await h.click("d:0")
+    assert "$520" in t
+    # paying a dollar car in hryvnias is also possible
+    await h.text("💰 Оплата")
+    await h.text("3830")
+    await h.click("cur:UAH")
+    await h.text("21000")
+    await h.click("m:card")
+    t = await h.click("d:0")
+    assert "21 000 грн" in t
+
+
+async def test_usd_in_investor_statement_and_payout(h):
+    from bot.db import Session
+    from bot.handlers.common import today
+    from bot.models import Investor
+    from bot.services import statement
+    await h.text("3830 500$")
+    await h.click("d:0")
+    async with Session() as s:
+        inv = (await s.execute(select(Investor).where(Investor.name == "Выговская"))).scalars().one()
+        st = await statement(s, inv, today().strftime("%Y-%m"))
+    assert st.payable_usd == 500
+    month = today().strftime("%Y-%m")
+    t = await h.click(f"inv:{inv.id}:{month}")
+    assert "$500" in t and "грн" in t
+    await h.click(f"pay_all:{inv.id}:{month}")
+    async with Session() as s:
+        st = await statement(s, inv, month)
+    assert st.remaining == 0 and st.remaining_usd == 0 and st.paid_usd == 500
+    t = await h.text("📊 Інвестори")
+    assert "$500" in t

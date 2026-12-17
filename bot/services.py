@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from .models import (
-    Car, CarStatus, ChargeTo, Expense, Fleet, Investor, Payment, Payout, Rental, RentPeriod,
+    Car, CarStatus, ChargeTo, Currency, Expense, Fleet, Investor, Payment, Payout, Rental, RentPeriod,
 )
 from .util import month_bounds, plate_key
 
@@ -107,28 +107,39 @@ async def debtors(s: AsyncSession, fleet_id: int, today: dt.date) -> list[DebtRo
 
 @dataclass
 class CarStats:
-    income_total: int
+    income_total: int        # UAH
     expense_total: int
-    income_month: int
+    income_month: int        # UAH
     expense_month: int
+    usd_total: int           # USD income
+    usd_month: int
     last_payments: list[Payment]
     last_expenses: list[Expense]
     last_paid: dt.date | None
 
 
+async def _income(s: AsyncSession, car_id: int, currency: str, a=None, b=None) -> int:
+    q = select(func.coalesce(func.sum(Payment.amount), 0)).where(
+        Payment.car_id == car_id, Payment.currency == currency)
+    if a is not None:
+        q = q.where(Payment.date >= a, Payment.date < b)
+    return (await s.execute(q)).scalar()
+
+
 async def car_stats(s: AsyncSession, car_id: int, month: str) -> CarStats:
     a, b = month_bounds(month)
-    inc_t = (await s.execute(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.car_id == car_id))).scalar()
+    inc_t = await _income(s, car_id, Currency.UAH)
     exp_t = (await s.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(Expense.car_id == car_id))).scalar()
-    inc_m = (await s.execute(select(func.coalesce(func.sum(Payment.amount), 0)).where(
-        Payment.car_id == car_id, Payment.date >= a, Payment.date < b))).scalar()
+    inc_m = await _income(s, car_id, Currency.UAH, a, b)
+    usd_t = await _income(s, car_id, Currency.USD)
+    usd_m = await _income(s, car_id, Currency.USD, a, b)
     exp_m = (await s.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(
         Expense.car_id == car_id, Expense.date >= a, Expense.date < b))).scalar()
     lp = list((await s.execute(select(Payment).where(Payment.car_id == car_id)
                                .order_by(Payment.date.desc(), Payment.id.desc()).limit(5))).scalars())
     le = list((await s.execute(select(Expense).where(Expense.car_id == car_id)
                                .order_by(Expense.date.desc(), Expense.id.desc()).limit(5))).scalars())
-    return CarStats(inc_t, exp_t, inc_m, exp_m, lp, le, lp[0].date if lp else None)
+    return CarStats(inc_t, exp_t, inc_m, exp_m, usd_t, usd_m, lp, le, lp[0].date if lp else None)
 
 
 # ---------- investor statements ----------
@@ -136,13 +147,20 @@ async def car_stats(s: AsyncSession, car_id: int, month: str) -> CarStats:
 @dataclass
 class CarLine:
     car: Car
-    income: int
-    expenses: int
-    fee: int
+    income: int       # UAH
+    expenses: int     # UAH
+    fee: int          # UAH
+    income_usd: int = 0
 
     @property
     def net(self) -> int:
+        """UAH to pay out. Dollar rent is paid out in dollars separately (net_usd);
+        repairs and fee are always taken from the hryvnia part."""
         return self.income - self.expenses - self.fee
+
+    @property
+    def net_usd(self) -> int:
+        return self.income_usd
 
 
 @dataclass
@@ -151,6 +169,7 @@ class Statement:
     month: str
     lines: list[CarLine] = field(default_factory=list)
     paid: int = 0
+    paid_usd: int = 0
 
     @property
     def income(self): return sum(x.income for x in self.lines)
@@ -162,6 +181,12 @@ class Statement:
     def payable(self): return sum(x.net for x in self.lines)
     @property
     def remaining(self): return self.payable - self.paid
+    @property
+    def income_usd(self): return sum(x.income_usd for x in self.lines)
+    @property
+    def payable_usd(self): return sum(x.net_usd for x in self.lines)
+    @property
+    def remaining_usd(self): return self.payable_usd - self.paid_usd
 
 
 async def fee_for(s: AsyncSession, inv: Investor) -> int:
@@ -180,18 +205,23 @@ async def statement(s: AsyncSession, inv: Investor, month: str) -> Statement:
     cars = (await s.execute(select(Car).where(Car.investor_id == inv.id).order_by(Car.plate)
                             .options(selectinload(Car.rentals).selectinload(Rental.driver)))).scalars()
     for car in cars:
-        inc = (await s.execute(select(func.coalesce(func.sum(Payment.amount), 0)).where(
-            Payment.car_id == car.id, Payment.date >= a, Payment.date < b))).scalar()
+        inc = await _income(s, car.id, Currency.UAH, a, b)
+        usd = await _income(s, car.id, Currency.USD, a, b)
         exp = (await s.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(
             Expense.car_id == car.id, Expense.date >= a, Expense.date < b,
             Expense.charge_to == ChargeTo.INVESTOR))).scalar()
-        if car.status == CarStatus.SOLD and not inc and not exp:
+        if car.status == CarStatus.SOLD and not inc and not usd and not exp:
             continue
         # Assumption (to confirm with Andriy): the management fee is charged only
         # for months when the car earned money, so idle cars don't go negative.
-        st.lines.append(CarLine(car, inc, exp, fee if inc > 0 else 0))
-    st.paid = (await s.execute(select(func.coalesce(func.sum(Payout.amount), 0)).where(
-        Payout.investor_id == inv.id, Payout.month == month))).scalar()
+        st.lines.append(CarLine(car, inc, exp, fee if (inc > 0 or usd > 0) else 0, usd))
+    for cur in (Currency.UAH, Currency.USD):
+        paid = (await s.execute(select(func.coalesce(func.sum(Payout.amount), 0)).where(
+            Payout.investor_id == inv.id, Payout.month == month, Payout.currency == cur))).scalar()
+        if cur == Currency.UAH:
+            st.paid = paid
+        else:
+            st.paid_usd = paid
     return st
 
 

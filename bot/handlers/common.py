@@ -91,6 +91,7 @@ async def more(m: Message):
         "/addcar — додати нове авто\n"
         "/import — завантажити дані з Google-таблиці (CSV або XLSX)\n"
         "/adduser — дати доступ помічнику\n"
+        "/rate — курс долара (для окупності)\n"
         "/myid — мій Telegram ID\n"
         "/help — інструкція",
         reply_markup=ikb([[("➕ Додати авто", "addcar")]]),
