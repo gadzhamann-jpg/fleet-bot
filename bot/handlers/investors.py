@@ -66,11 +66,13 @@ async def inv_list_month(c: CallbackQuery, fleet_id: int):
     await c.message.edit_text(text, reply_markup=kb)
 
 
-def _st_kb(inv_id: int, month: str, remaining: int):
+def _st_kb(inv_id: int, month: str, remaining: int, own: bool = False):
     rows = []
     if remaining:
         rows.append([("✅ Виплатив усе", f"pay_all:{inv_id}:{month}"),
                      ("✍️ Інша сума", f"pay_other:{inv_id}:{month}")])
+    if not own:
+        rows.append([("🔗 Доступ інвестора до бота", f"invacc:{inv_id}")])
     rows.append([("◀️", f"inv:{inv_id}:{shift_month(month, -1)}"),
                  ("📊 Всі інвестори", f"invs:{month}"),
                  ("▶️", f"inv:{inv_id}:{shift_month(month, 1)}")])
@@ -83,7 +85,7 @@ async def _show(msg: Message, inv_id: int, month: str, edit=True):
         st = await statement(s, inv, month)
     text = statement_text(st) + "\n\n<i>Цей звіт можна переслати інвестору.</i>"
     left = (st.remaining > 0 or st.remaining_usd > 0) and not inv.is_own
-    kb = _st_kb(inv_id, month, left)
+    kb = _st_kb(inv_id, month, left, inv.is_own)
     if edit:
         await msg.edit_text(text, reply_markup=kb)
     else:

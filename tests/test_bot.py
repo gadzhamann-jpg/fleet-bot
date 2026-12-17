@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # noqa: E402
 from aiogram import Bot  # noqa: E402
 from aiogram.client.session.base import BaseSession  # noqa: E402
-from aiogram.methods import EditMessageText, SendMessage, SendPhoto, SetMyCommands  # noqa: E402
+from aiogram.methods import EditMessageText, GetMe, SendMessage, SendPhoto, SetMyCommands  # noqa: E402
 from aiogram.types import Chat, Message, Update, User as TgUser  # noqa: E402
-from aiogram.types import CallbackQuery  # noqa: E402
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 
 DB = Path(__file__).parent / "test.db"
@@ -29,10 +29,13 @@ class FakeSession(BaseSession):
     async def make_request(self, bot, method, timeout=None):
         self.sent.append(method)
         chat = Chat(id=getattr(method, "chat_id", 1) or 1, type="private")
+        if isinstance(method, GetMe):
+            return TgUser(id=1, is_bot=True, first_name="bot", username="fleet_test_bot")
         if isinstance(method, (SendMessage, EditMessageText, SendPhoto)):
             return Message(message_id=len(self.sent), date=dt.datetime.now(), chat=chat,
                            text=getattr(method, "text", None) or getattr(method, "caption", None),
-                           reply_markup=getattr(method, "reply_markup", None))
+                           reply_markup=mk if isinstance(mk := getattr(method, "reply_markup", None),
+                                                         InlineKeyboardMarkup) else None)
         return True
 
     async def stream_content(self, *a, **k):
@@ -275,3 +278,132 @@ async def test_usd_in_investor_statement_and_payout(h):
     assert st.remaining == 0 and st.remaining_usd == 0 and st.paid_usd == 500
     t = await h.text("📊 Інвестори")
     assert "$500" in t
+
+
+# ---------------- investor cabinet ----------------
+
+async def _investor(name):
+    from bot.db import Session
+    from bot.models import Investor
+    async with Session() as s:
+        return (await s.execute(select(Investor).where(Investor.name == name))).scalars().one()
+
+
+async def _invite(h, name):
+    """Manager creates an invite link; returns the code."""
+    import re
+    inv = await _investor(name)
+    await h.click(f"invacc:{inv.id}")
+    t = await h.click(f"invlink:{inv.id}")
+    return inv, re.search(r"start=inv_(\S+)", t).group(1)
+
+
+async def test_investor_invite_link_and_menu(h):
+    inv, code = await _invite(h, "Карпенко")
+    mgr = h.uid
+    h.uid = 555
+    t = await h.text("💰 Оплата")
+    assert "Немає доступу" in t
+    await h.text(f"/start inv_{code}")
+    t = "\n".join(h.bot.session.texts()[-2:])
+    assert "Вітаю, Карпенко" in t and "лише ваші авто" in t
+    assert "підключився" in t  # manager is notified
+    t = await h.text("🚗 Мої авто")
+    assert "KA 1725 MC" in t and "Prius Green" in t
+    assert "KA 4600 TM" not in t  # someone else's car
+    for btn, expect in [("📅 Звіт за місяць", "До виплати"), ("📆 За рік", "Ваш дохід"),
+                        ("🎯 Окупність", "Окупність" if False else "з 621 000 грн"),
+                        ("🧾 Витрати", "Ремонти й ТО"), ("💸 Виплати", "Виплат ще не записано")]:
+        t = await h.text(btn)
+        assert expect in t, (btn, t)
+    # the code is one-time
+    h.uid = 556
+    t = await h.text(f"/start inv_{code}")
+    assert "недійсне" in t
+    h.uid = mgr
+
+
+async def test_investor_cannot_see_or_change_others(h):
+    from bot.db import Session
+    from bot.models import Expense, Payment
+    inv, code = await _invite(h, "Карпенко")
+    other = await _car("KA 4600 TM")  # Ужва's car
+    # manager records an expense with receipt on someone else's car
+    await h.photo("4600 2500 масло")
+    await h.click("ch:investor")
+    async with Session() as s:
+        x_other = (await s.execute(select(Expense).order_by(Expense.id.desc()))).scalars().first()
+        n_pay = (await s.execute(select(func.count(Payment.id)))).scalar()
+    h.uid = 600
+    await h.text(f"/start inv_{code}")
+    sent_before = len(h.bot.session.sent)
+    await h.click(f"icar:{other.id}")
+    await h.click(f"irc:{other.id}")
+    await h.click(f"ix:{x_other.id}")
+    assert len(h.bot.session.sent) - sent_before <= 3  # only callback acks, no messages
+    assert not any(isinstance(m, (SendMessage, SendPhoto)) for m in h.bot.session.sent[sent_before:])
+    # manager actions are not available
+    t = await h.text("💰 Оплата")
+    assert "Оберіть розділ" in t
+    t = await h.text("4600 6000")
+    assert "Оберіть розділ" in t
+    await h.click(f"cpay:{other.id}")
+    await h.click(f"pay_all:{inv.id}:2026-12")
+    await h.photo("1725 999 ремонт")
+    async with Session() as s:
+        assert (await s.execute(select(func.count(Payment.id)))).scalar() == n_pay
+        assert (await s.execute(select(func.count(Expense.id)))).scalar() == 1
+
+
+async def test_investor_sees_own_receipt_and_payout(h):
+    from bot.handlers.common import today
+    inv, code = await _invite(h, "Карпенко")
+    await h.photo("1725 1800 колодки")
+    await h.click("cat:parts")
+    await h.click("ch:investor")
+    month = today().strftime("%Y-%m")
+    await h.click(f"pay_all:{inv.id}:{month}")
+    h.uid = 601
+    await h.text(f"/start inv_{code}")
+    t = await h.text("🧾 Витрати")
+    assert "1 800 грн" in t and "колодки" in t
+    data = h.button("Чек")
+    await h.click(data)
+    assert isinstance(h.bot.session.sent[-1], SendPhoto) or any(
+        isinstance(m, SendPhoto) for m in h.bot.session.sent[-3:])
+    t = await h.text("💸 Виплати")
+    assert "за " in t and "грн" in t
+
+
+async def test_link_by_id_and_revoke(h):
+    from bot.db import Session
+    from bot.models import User
+    inv = await _investor("Пожар")
+    await h.click(f"invid:{inv.id}")
+    t = await h.text("777")
+    assert "Доступ надано" in t
+    h.uid = 777
+    t = await h.text("🚗 Мої авто")
+    assert "KA 2446 KB" in t and "KA 9291 IB" in t
+    h.uid = 111
+    async with Session() as s:
+        u = (await s.execute(select(User).where(User.tg_id == 777))).scalars().one()
+    await h.click(f"invoff:{u.id}")
+    h.uid = 777
+    t = await h.text("🚗 Мої авто")
+    assert "Немає доступу" in t
+
+
+async def test_monthly_report_sent_to_investor(h):
+    from bot.alerts import send_monthly_reports
+    from bot.models import Fleet
+    from bot.db import Session
+    inv, code = await _invite(h, "Пожар")
+    h.uid = 888
+    await h.text(f"/start inv_{code}")
+    async with Session() as s:
+        fid = (await s.execute(select(Fleet.id))).scalar()
+    n = await send_monthly_reports(h.bot, fid, "2026-11")
+    assert n == 1
+    last = h.bot.session.sent[-1]
+    assert last.chat_id == 888 and "Листопад 2026" in last.text and "Пожар" in last.text

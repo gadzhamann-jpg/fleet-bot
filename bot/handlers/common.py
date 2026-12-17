@@ -2,7 +2,7 @@ import datetime as dt
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware, F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandStart, Filter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message, TelegramObject
 from sqlalchemy import select
@@ -21,8 +21,9 @@ def today() -> dt.date:
 
 
 class AccessMiddleware(BaseMiddleware):
-    """Only admins (ADMIN_IDS) and users with role owner/manager may use the bot.
-    Everyone may use /myid and /start to learn their Telegram id."""
+    """Decides who is writing: manager (ADMIN_IDS or a manager user) or investor
+    (linked to one investor's cars). Sets data["role"] and data["investor_id"].
+    Strangers can only learn their Telegram id or accept an investor invite link."""
 
     def __init__(self, fleet_id: int):
         self.fleet_id = fleet_id
@@ -33,17 +34,17 @@ class AccessMiddleware(BaseMiddleware):
         data["fleet_id"] = self.fleet_id
         if user is None:
             return
-        allowed = user.id in config.ADMIN_IDS
-        if not allowed:
-            async with Session() as s:
-                u = (await s.execute(select(User).where(
-                    User.tg_id == user.id, User.active.is_(True),
-                    User.role.in_([Role.OWNER, Role.MANAGER])))).scalars().first()
-                allowed = u is not None
-        data["is_admin"] = allowed
-        if allowed:
+        role, investor_id = await resolve_role(user.id, self.fleet_id)
+        data["role"] = role
+        data["investor_id"] = investor_id
+        data["is_admin"] = role == "manager"
+        if role:
             return await handler(event, data)
-        if isinstance(event, Message) and event.text and event.text.split()[0] in ("/start", "/myid"):
+        text = event.text if isinstance(event, Message) else None
+        if text and text.startswith("/start inv_"):
+            from .invites import accept_invite
+            return await accept_invite(event, self.fleet_id, text.split("inv_", 1)[1].strip())
+        if text and text.split()[0] in ("/start", "/myid"):
             return await event.answer(
                 f"Вітаю! Ваш Telegram ID: <code>{user.id}</code>\n"
                 "Доступу до автопарку поки немає. Передайте цей номер адміністратору.")
@@ -51,6 +52,29 @@ class AccessMiddleware(BaseMiddleware):
             return await event.answer(f"⛔️ Немає доступу. Ваш ID: <code>{user.id}</code>")
         if isinstance(event, CallbackQuery):
             return await event.answer("Немає доступу", show_alert=True)
+
+
+async def resolve_role(tg_id: int, fleet_id: int) -> tuple[str | None, int | None]:
+    if tg_id in config.ADMIN_IDS:
+        return "manager", None
+    async with Session() as s:
+        users = (await s.execute(select(User).where(
+            User.tg_id == tg_id, User.fleet_id == fleet_id, User.active.is_(True)))).scalars().all()
+    for u in users:
+        if u.role in (Role.OWNER, Role.MANAGER):
+            return "manager", None
+    for u in users:
+        if u.role == Role.INVESTOR and u.investor_id:
+            return "investor", u.investor_id
+    return None, None
+
+
+class RoleFilter(Filter):
+    def __init__(self, role: str):
+        self.role = role
+
+    async def __call__(self, event: TelegramObject, role: str | None = None) -> bool:
+        return role == self.role
 
 
 @router.message(CommandStart())

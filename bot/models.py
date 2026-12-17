@@ -98,6 +98,7 @@ class Investor(Base):
     phone: Mapped[str | None] = mapped_column(String(32))
     is_own: Mapped[bool] = mapped_column(Boolean, default=False)  # the manager's own cars
     fee_per_car: Mapped[int | None] = mapped_column(Integer)      # None -> fleet default
+    invite_code: Mapped[str | None] = mapped_column(String(32), index=True)  # one-time Telegram invite
     notes: Mapped[str | None] = mapped_column(Text)
     cars: Mapped[list[Car]] = relationship(back_populates="investor")
 

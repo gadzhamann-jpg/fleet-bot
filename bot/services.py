@@ -242,3 +242,90 @@ async def insurance_alerts(s: AsyncSession, fleet_id: int, today: dt.date, warn_
             out.append((car, left))
     out.sort(key=lambda x: x[1])
     return out
+
+
+# ---------- investor cabinet ----------
+
+@dataclass
+class Lifetime:
+    car: Car
+    income: int          # UAH
+    income_usd: int
+    expenses: int        # charged to investor, UAH
+    fees: int            # management fee over all months with income, UAH
+    usd_rate: float
+    avg_month_net: int   # average of the last 3 full months, UAH equivalent
+
+    @property
+    def returned(self) -> int:
+        """What the car has earned for its owner so far, in UAH (dollars at usd_rate)."""
+        return self.income + round(self.income_usd * self.usd_rate) - self.expenses - self.fees
+
+    @property
+    def payback_pct(self) -> int | None:
+        return round(self.returned / self.car.purchase_uah * 100) if self.car.purchase_uah else None
+
+    @property
+    def months_left(self) -> int | None:
+        if not self.car.purchase_uah or self.avg_month_net <= 0:
+            return None
+        left = self.car.purchase_uah - self.returned
+        return 0 if left <= 0 else -(-left // self.avg_month_net)
+
+
+async def car_lifetime(s: AsyncSession, car: Car, fee: int, usd_rate: float, today: dt.date) -> Lifetime:
+    pays = list((await s.execute(select(Payment.date, Payment.amount, Payment.currency)
+                                 .where(Payment.car_id == car.id))).all())
+    exps = list((await s.execute(select(Expense.date, Expense.amount).where(
+        Expense.car_id == car.id, Expense.charge_to == ChargeTo.INVESTOR))).all())
+    by_month: dict[str, int] = {}
+    inc = usd = 0
+    for d, a, cur in pays:
+        uah = round(a * usd_rate) if cur == Currency.USD else a
+        by_month[d.strftime("%Y-%m")] = by_month.get(d.strftime("%Y-%m"), 0) + uah
+        if cur == Currency.USD:
+            usd += a
+        else:
+            inc += a
+    exp = sum(a for _, a in exps)
+    exp_by_month: dict[str, int] = {}
+    for d, a in exps:
+        exp_by_month[d.strftime("%Y-%m")] = exp_by_month.get(d.strftime("%Y-%m"), 0) + a
+    fees = fee * sum(1 for v in by_month.values() if v > 0)
+    cur_m = today.strftime("%Y-%m")
+    last3 = []
+    m = cur_m
+    for _ in range(3):
+        y, mo = map(int, m.split("-"))
+        m = f"{y - (mo == 1)}-{(mo - 2) % 12 + 1:02d}"
+        got = by_month.get(m, 0)
+        last3.append(got - exp_by_month.get(m, 0) - (fee if got > 0 else 0))
+    avg = round(sum(last3) / 3)
+    return Lifetime(car, inc, usd, exp, fees, usd_rate, avg)
+
+
+async def investor_cars(s: AsyncSession, investor_id: int) -> list[Car]:
+    q = (select(Car).where(Car.investor_id == investor_id, Car.status != CarStatus.SOLD)
+         .options(selectinload(Car.investor), selectinload(Car.rentals).selectinload(Rental.driver))
+         .order_by(Car.plate))
+    return list((await s.execute(q)).scalars())
+
+
+async def investor_expenses(s: AsyncSession, investor_id: int, month: str) -> list[Expense]:
+    a, b = month_bounds(month)
+    q = (select(Expense).join(Car, Car.id == Expense.car_id)
+         .where(Car.investor_id == investor_id, Expense.charge_to == ChargeTo.INVESTOR,
+                Expense.date >= a, Expense.date < b)
+         .options(selectinload(Expense.car)).order_by(Expense.date, Expense.id))
+    return list((await s.execute(q)).scalars())
+
+
+async def investor_payouts(s: AsyncSession, investor_id: int, limit: int = 24) -> list[Payout]:
+    q = (select(Payout).where(Payout.investor_id == investor_id)
+         .order_by(Payout.paid_at.desc(), Payout.id.desc()).limit(limit))
+    return list((await s.execute(q)).scalars())
+
+
+async def usd_rate(s: AsyncSession, fleet_id: int) -> float:
+    fleet = await s.get(Fleet, fleet_id)
+    return (fleet.usd_rate if fleet else None) or 45.0

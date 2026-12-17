@@ -3,7 +3,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -11,10 +11,10 @@ from aiogram.types import BotCommand
 from sqlalchemy import func, select
 
 from . import config
-from .alerts import alert_loop, router as alerts_router
+from .alerts import alert_loop, monthly_reports_loop, router as alerts_router
 from .db import Session, init_db
 from .fixes import apply_fixes
-from .handlers import admin, cars, common, expenses, investors, payments
+from .handlers import admin, cars, common, expenses, investor_view, investors, invites, payments
 from .importer import import_sheet, read_rows
 from .models import Car
 
@@ -46,9 +46,22 @@ def build_dispatcher(fleet_id: int) -> Dispatcher:
     mw = common.AccessMiddleware(fleet_id)
     dp.message.outer_middleware(mw)
     dp.callback_query.outer_middleware(mw)
-    # order matters: cars.router has the catch-all text search, so it goes last
-    dp.include_routers(common.router, admin.router, alerts_router, payments.router,
-                       expenses.router, investors.router, cars.router)
+
+    # Manager (Andriy, helpers): everything. Order matters: cars.router has the
+    # catch-all text search, so it goes last.
+    manager = Router(name="manager")
+    manager.message.filter(common.RoleFilter("manager"))
+    manager.callback_query.filter(common.RoleFilter("manager"))
+    manager.include_routers(common.router, admin.router, alerts_router, invites.router,
+                            payments.router, expenses.router, investors.router, cars.router)
+
+    # Investor: read-only view of their own cars.
+    investor = Router(name="investor")
+    investor.message.filter(common.RoleFilter("investor"))
+    investor.callback_query.filter(common.RoleFilter("investor"))
+    investor.include_router(investor_view.router)
+
+    dp.include_routers(manager, investor)
     return dp
 
 
@@ -71,6 +84,7 @@ async def main():
         log.warning("ADMIN_IDS is empty: nobody has access. Write /myid to the bot and set ADMIN_IDS.")
     dp = build_dispatcher(fleet_id)
     asyncio.create_task(alert_loop(bot, fleet_id))
+    asyncio.create_task(monthly_reports_loop(bot, fleet_id))
     await dp.start_polling(bot)
 
 
