@@ -19,8 +19,8 @@ async def _car_by_plate(s: AsyncSession, fleet_id: int, plate: str) -> Car | Non
 
 
 async def fix_rent_terms_2026_12_17(s: AsyncSession, fleet_id: int):
-    """Mykola, 17.12.2026: Lexus and Mazda pay once a month in US dollars;
-    Tesla Y pays 4200 UAH every week. Old payments stay as they were recorded (UAH)."""
+    """Mykola, 17.12.2026: Lexus and Mazda pay once a month in US dollars.
+    Old payments stay as they were recorded (UAH)."""
     fleet = await s.get(Fleet, fleet_id)
     rate = fleet.usd_rate or 45.0
     for plate in ("KA 3830 EC", "KA 1421 MH"):  # Lexus, Mazda
@@ -33,12 +33,6 @@ async def fix_rent_terms_2026_12_17(s: AsyncSession, fleet_id: int):
             r.period = RentPeriod.MONTH
             r.rent_amount = int(round((last or r.rent_amount) / rate / 10) * 10)
             log.info("%s: rent set to $%s/month", plate, r.rent_amount)
-    car = await _car_by_plate(s, fleet_id, "AA 4200 YD")  # Tesla Y
-    r = current_rental(car) if car else None
-    if r:
-        r.period = RentPeriod.WEEK
-        r.rent_amount = 4200
-        r.currency = Currency.UAH
 
 
 FIXES = [("rent_terms_2026_12_17", fix_rent_terms_2026_12_17)]

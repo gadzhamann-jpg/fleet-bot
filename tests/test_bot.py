@@ -224,13 +224,11 @@ async def _car(plate):
         return await get_car(s, cid)
 
 
-async def test_rent_terms_fix_lexus_mazda_usd_tesla_weekly(h):
+async def test_rent_terms_fix_lexus_mazda_usd(h):
     from bot.services import current_rental
     for plate in ("KA 3830 EC", "KA 1421 MH"):
         r = current_rental(await _car(plate))
         assert (r.currency, r.period, r.rent_amount) == ("USD", "month", 500)
-    r = current_rental(await _car("AA 4200 YD"))
-    assert (r.currency, r.period, r.rent_amount) == ("UAH", "week", 4200)
     t = await h.text("3830")
     assert "$500/міс" in t
 
