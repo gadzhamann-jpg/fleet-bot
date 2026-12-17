@@ -73,3 +73,46 @@ async def alert_loop(bot: Bot, fleet_id: int):
 async def alerts_now(m: Message, fleet_id: int):
     text = await build_digest(fleet_id, dt.datetime.now(config.TZ).date())
     await m.answer(text or "✅ Нагадувань немає: страховки в порядку, прострочених оплат немає.")
+
+
+async def send_monthly_reports(bot: Bot, fleet_id: int, month: str) -> int:
+    """Send every linked investor their report for `month`. Returns how many were sent."""
+    from .handlers.investor_view import month_report
+    sent = 0
+    async with Session() as s:
+        users = (await s.execute(select(User).where(
+            User.fleet_id == fleet_id, User.active.is_(True), User.role == Role.INVESTOR,
+            User.investor_id.is_not(None)))).scalars().all()
+    for u in users:
+        try:
+            text = await month_report(u.investor_id, month)
+            await bot.send_message(u.tg_id, "📅 Звіт за минулий місяць\n\n" + text)
+            sent += 1
+        except Exception as ex:
+            log.warning("monthly report to %s failed: %s", u.tg_id, ex)
+    return sent
+
+
+async def monthly_reports_loop(bot: Bot, fleet_id: int):
+    """On the 1st of each month at ALERT_HOUR send investors last month's report
+    (turn off with INVESTOR_MONTHLY_REPORT=0). Remembered in the meta table so a restart
+    does not send twice."""
+    from .models import Meta
+    from .util import shift_month
+    while True:
+        try:
+            now = dt.datetime.now(config.TZ)
+            if config.INVESTOR_MONTHLY_REPORT and now.day == 1 and now.hour >= config.ALERT_HOUR:
+                month = shift_month(now.strftime("%Y-%m"), -1)
+                key = f"investor_report_{month}"
+                async with Session() as s:
+                    done = await s.get(Meta, key)
+                    if not done:
+                        s.add(Meta(key=key, value="sending"))
+                        await s.commit()
+                if not done:
+                    n = await send_monthly_reports(bot, fleet_id, month)
+                    log.info("Monthly investor reports for %s sent: %s", month, n)
+        except Exception:
+            log.exception("monthly report loop error")
+        await asyncio.sleep(300)
