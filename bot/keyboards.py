@@ -43,13 +43,19 @@ def car_picker(cars: list[Car], prefix: str, per_row: int = 1) -> InlineKeyboard
     return ikb(rows)
 
 
-def amount_kb(suggest: list[int]) -> InlineKeyboardMarkup:
+def amount_kb(suggest: list[int], currency: str = "UAH",
+              extra: tuple[str, str] | None = None) -> InlineKeyboardMarkup:
     seen, row = set(), []
     for a in suggest:
         if a and a not in seen:
             seen.add(a)
-            row.append((f"{a:,}".replace(",", " "), f"amt:{a}"))
-    return ikb([row[:3], CANCEL_ROW] if row else [CANCEL_ROW])
+            label = f"{a:,}".replace(",", " ")
+            row.append((f"${label}" if currency == "USD" else label, f"amt:{a}"))
+    rows = [row[:3]] if row else []
+    if extra:
+        rows.append([extra])
+    rows.append(CANCEL_ROW)
+    return ikb(rows)
 
 
 METHOD_KB = ikb([[("💵 Готівка", "m:cash"), ("💳 Картка", "m:card")], CANCEL_ROW])

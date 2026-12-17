@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from . import config
 from .alerts import alert_loop, router as alerts_router
 from .db import Session, init_db
+from .fixes import apply_fixes
 from .handlers import admin, cars, common, expenses, investors, payments
 from .importer import import_sheet, read_rows
 from .models import Car
@@ -33,6 +34,13 @@ async def seed_if_empty(fleet_id: int):
     log.info("Seeded database:\n%s", report.text())
 
 
+async def prepare_db() -> int:
+    fleet_id = await init_db()
+    await seed_if_empty(fleet_id)
+    await apply_fixes(Session, fleet_id)
+    return fleet_id
+
+
 def build_dispatcher(fleet_id: int) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     mw = common.AccessMiddleware(fleet_id)
@@ -48,8 +56,7 @@ async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not config.BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (Railway → Variables)")
-    fleet_id = await init_db()
-    await seed_if_empty(fleet_id)
+    fleet_id = await prepare_db()
     bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     await bot.set_my_commands([
         BotCommand(command="start", description="Головне меню"),

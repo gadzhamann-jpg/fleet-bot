@@ -21,9 +21,22 @@ def plate_key(s: str) -> str:
     return normalize_plate(s).replace(" ", "")
 
 
-def money(n: int | float | None) -> str:
+def money(n: int | float | None, currency: str = "UAH") -> str:
     n = int(n or 0)
-    return f"{n:,}".replace(",", " ") + " грн"
+    s = f"{abs(n):,}".replace(",", " ")
+    sign = "-" if n < 0 else ""
+    if currency == "USD":
+        return f"{sign}${s}"
+    return f"{sign}{s} грн"
+
+
+def money2(uah: int, usd: int) -> str:
+    """'12 000 грн + $500', or just one of them."""
+    if usd and uah:
+        return f"{money(uah)} + {money(usd, 'USD')}"
+    if usd:
+        return money(usd, "USD")
+    return money(uah)
 
 
 def month_bounds(month: str) -> tuple[dt.date, dt.date]:
@@ -43,6 +56,11 @@ def shift_month(month: str, delta: int) -> str:
     y, m = map(int, month.split("-"))
     idx = y * 12 + (m - 1) + delta
     return f"{idx // 12}-{idx % 12 + 1:02d}"
+
+
+def is_usd(text: str) -> bool:
+    t = (text or "").lower()
+    return "$" in t or "дол" in t or "usd" in t
 
 
 def parse_amount(text: str) -> int | None:

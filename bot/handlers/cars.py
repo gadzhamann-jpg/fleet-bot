@@ -10,10 +10,10 @@ from sqlalchemy import func, select
 
 from ..db import Session
 from ..keyboards import BTN_CARS, CANCEL_ROW, SKIP_KB, car_picker, ikb
-from ..models import Car, CarStatus, Driver, Investor, Rental, RentPeriod
+from ..models import Car, CarStatus, Driver, Fleet, Investor, Rental, RentPeriod
 from ..services import car_stats, current_rental, find_cars, get_car, list_cars
 from ..texts import STATUS, car_card, fmt_date
-from ..util import money, normalize_plate, parse_amount, parse_user_date
+from ..util import is_usd, money, normalize_plate, parse_amount, parse_user_date
 from .common import today
 
 router = Router(name="cars")
@@ -32,7 +32,8 @@ async def send_card(msg: Message, car_id: int, edit=False):
         car = await get_car(s, car_id)
         month = today().strftime("%Y-%m")
         st = await car_stats(s, car_id, month)
-    text = car_card(car, st, month, today())
+        fleet = await s.get(Fleet, car.fleet_id)
+    text = car_card(car, st, month, today(), fleet.usd_rate if fleet else 45.0)
     if edit:
         await msg.edit_text(text, reply_markup=card_kb(car))
     else:
@@ -136,7 +137,7 @@ async def drv_menu(c: CallbackQuery, state: FSMContext):
         rows.append([("💵 Змінити суму оренди", f"drvrent:{cid}")])
         rows.append([("🚪 Водій здав авто", f"drvend:{cid}")])
     rows.append(CANCEL_ROW)
-    cur = f"Зараз: {e(r.driver.name)}, {money(r.rent_amount)}" if r else "Зараз водія немає."
+    cur = f"Зараз: {e(r.driver.name)}, {money(r.rent_amount, r.currency)}" if r else "Зараз водія немає."
     await c.message.answer(f"🚗 <b>{e(car.plate)}</b>\n{cur}", reply_markup=ikb(rows))
 
 
@@ -169,7 +170,8 @@ async def drv_rent_only(c: CallbackQuery, state: FSMContext):
     await state.clear()
     await state.update_data(car_id=int(c.data.split(":")[1]), rent_only=True)
     await state.set_state(DrvFlow.rent)
-    await c.message.edit_text("Нова сума оренди (грн):", reply_markup=ikb([CANCEL_ROW]))
+    await c.message.edit_text("Нова сума оренди: напр. <code>6000</code> (грн) або <code>500$</code> (долари):",
+                              reply_markup=ikb([CANCEL_ROW]))
 
 
 @router.message(DrvFlow.name, F.text)
@@ -181,7 +183,8 @@ async def drv_name(m: Message, state: FSMContext):
 
 async def _ask_rent(msg: Message, state: FSMContext):
     await state.set_state(DrvFlow.rent)
-    await msg.answer("Сума оренди (грн), напр. 6000:", reply_markup=ikb([CANCEL_ROW]))
+    await msg.answer("Сума оренди: напр. <code>6000</code> (грн) або <code>500$</code> (долари):",
+                     reply_markup=ikb([CANCEL_ROW]))
 
 
 @router.message(DrvFlow.phone, F.text)
@@ -202,7 +205,7 @@ async def drv_rent(m: Message, state: FSMContext):
     amt = parse_amount(m.text)
     if not amt:
         return await m.answer("Напишіть суму числом, напр. 6000")
-    await state.update_data(rent=amt)
+    await state.update_data(rent=amt, currency="USD" if is_usd(m.text) else "UAH")
     await state.set_state(DrvFlow.period)
     await m.answer("Як платить?", reply_markup=ikb(
         [[("Щотижня", "per:week"), ("Щомісяця", "per:month")], CANCEL_ROW]))
@@ -220,7 +223,8 @@ async def drv_period(c: CallbackQuery, state: FSMContext, fleet_id: int):
         if d.get("rent_only") and r:
             r.end_date = today() - dt.timedelta(days=1)
             s.add(Rental(fleet_id=fleet_id, car_id=car.id, driver_id=r.driver_id, start_date=today(),
-                         rent_amount=d["rent"], period=period, deposit=r.deposit))
+                         rent_amount=d["rent"], period=period, currency=d.get("currency", "UAH"),
+                         deposit=r.deposit))
         else:
             if r:
                 r.end_date = today()
@@ -234,7 +238,7 @@ async def drv_period(c: CallbackQuery, state: FSMContext, fleet_id: int):
                 drv.phone = d["phone"]
             drv.active = True
             s.add(Rental(fleet_id=fleet_id, car_id=car.id, driver_id=drv.id, start_date=today(),
-                         rent_amount=d["rent"], period=period))
+                         rent_amount=d["rent"], period=period, currency=d.get("currency", "UAH")))
         car.status = CarStatus.ACTIVE
         await s.commit()
     await c.message.edit_text("✅ Збережено.")

@@ -78,3 +78,21 @@ async def adduser_id(m: Message, state: FSMContext, fleet_id: int):
                    role=Role.MANAGER))
         await s.commit()
     await m.answer("✅ Доступ надано. Хай натисне /start у боті.")
+
+
+@router.message(Command("rate"))
+async def rate(m: Message, fleet_id: int):
+    """/rate 41.5 — dollar rate used for payback estimates only."""
+    from ..models import Fleet
+    parts = (m.text or "").split()
+    async with Session() as s:
+        fleet = await s.get(Fleet, fleet_id)
+        if len(parts) > 1:
+            try:
+                fleet.usd_rate = float(parts[1].replace(",", "."))
+            except ValueError:
+                return await m.answer("Приклад: /rate 41.5")
+            await s.commit()
+            return await m.answer(f"✅ Курс долара: {fleet.usd_rate}")
+        await m.answer(f"Курс долара для розрахунку окупності: {fleet.usd_rate}\n"
+                       "Змінити: /rate 41.5")

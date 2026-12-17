@@ -4,7 +4,7 @@ from html import escape as e
 
 from .models import EXPENSE_CATEGORIES, Car, CarStatus, ChargeTo, PayMethod, RentPeriod
 from .services import CarStats, DebtRow, Statement, current_rental
-from .util import money, month_title
+from .util import money, money2, month_title
 
 STATUS = {
     CarStatus.ACTIVE: "🟢 в оренді",
@@ -19,7 +19,7 @@ PERIOD = {RentPeriod.WEEK: "тиж", RentPeriod.MONTH: "міс"}
 HELP = (
     "<b>Як користуватися</b>\n\n"
     "💰 <b>Оплата</b> — водій приніс гроші за оренду.\n"
-    "   Швидко: напишіть <code>4600 6000</code> (цифри номера і сума).\n"
+    "   Швидко: напишіть <code>4600 6000</code> (цифри номера і сума), у доларах: <code>3830 500$</code>.\n"
     "🔧 <b>Витрата</b> — ремонт, ТО, запчастини. Можна просто надіслати фото чека з підписом "
     "<code>4600 2500 масло</code>.\n"
     "🔴 <b>Боржники</b> — хто ще не заплатив.\n"
@@ -35,7 +35,7 @@ def fmt_date(d: dt.date | None) -> str:
     return d.strftime("%d.%m.%Y") if d else "—"
 
 
-def car_card(car: Car, st: CarStats, month: str, today: dt.date) -> str:
+def car_card(car: Car, st: CarStats, month: str, today: dt.date, usd_rate: float = 45.0) -> str:
     r = current_rental(car)
     lines = [f"🚗 <b>{e(car.plate)}</b> · {e(car.model)}{f' · {car.year}' if car.year else ''}",
              f"Статус: {STATUS.get(car.status, car.status)}"]
@@ -44,7 +44,7 @@ def car_card(car: Car, st: CarStats, month: str, today: dt.date) -> str:
     if r:
         phone = f" · {e(r.driver.phone)}" if r.driver.phone else ""
         lines.append(f"Водій: {e(r.driver.name)}{phone}")
-        lines.append(f"Оренда: {money(r.rent_amount)}/{PERIOD.get(r.period, r.period)}"
+        lines.append(f"Оренда: {money(r.rent_amount, r.currency)}/{PERIOD.get(r.period, r.period)}"
                      + (f" · застава {money(r.deposit)}" if r.deposit else ""))
     if car.insurance_until:
         left = (car.insurance_until - today).days
@@ -54,17 +54,19 @@ def car_card(car: Car, st: CarStats, month: str, today: dt.date) -> str:
         lines.append("Страховка: не вказана ❗️")
     lines.append(f"Остання оплата: {fmt_date(st.last_paid)}")
     lines.append("")
-    lines.append(f"<b>{month_title(month)}</b>: дохід {money(st.income_month)}, витрати {money(st.expense_month)}")
-    lines.append(f"<b>За весь час</b>: дохід {money(st.income_total)}, витрати {money(st.expense_total)}")
+    lines.append(f"<b>{month_title(month)}</b>: дохід {money2(st.income_month, st.usd_month)}, "
+                 f"витрати {money(st.expense_month)}")
+    lines.append(f"<b>За весь час</b>: дохід {money2(st.income_total, st.usd_total)}, "
+                 f"витрати {money(st.expense_total)}")
     if car.purchase_uah:
-        net = st.income_total - st.expense_total
+        net = st.income_total + round(st.usd_total * usd_rate) - st.expense_total
         pct = round(net / car.purchase_uah * 100)
         lines.append(f"Окупність: {pct}% від {money(car.purchase_uah)}"
                      + (f" (${car.purchase_usd:,})".replace(",", " ") if car.purchase_usd else ""))
     if st.last_payments:
         lines.append("\nОстанні оплати:")
         for p in st.last_payments:
-            lines.append(f"  {METHOD.get(p.method, '')} {fmt_date(p.date)} — {money(p.amount)}")
+            lines.append(f"  {METHOD.get(p.method, '')} {fmt_date(p.date)} — {money(p.amount, p.currency)}")
     if st.last_expenses:
         lines.append("Останні витрати:")
         for x in st.last_expenses:
@@ -104,7 +106,7 @@ def _debt_line(r: DebtRow) -> str:
     phone = f" · {e(r.rental.driver.phone)}" if r.rental.driver.phone else ""
     since = f"остання {fmt_date(r.last_paid)} ({r.days} дн тому)" if r.last_paid else "оплат ще не було"
     return (f"• <b>{e(r.car.plate)}</b> {e(r.car.model)} — {e(r.rental.driver.name)}{phone}\n"
-            f"   {money(r.rental.rent_amount)}/{PERIOD.get(r.rental.period, '')}, {since}")
+            f"   {money(r.rental.rent_amount, r.rental.currency)}/{PERIOD.get(r.rental.period, '')}, {since}")
 
 
 def statement_text(st: Statement) -> str:
@@ -117,19 +119,21 @@ def statement_text(st: Statement) -> str:
         return "\n".join(out)
     for ln in st.lines:
         out.append(f"\n🚗 <b>{e(ln.car.plate)}</b> {e(ln.car.model)}")
-        out.append(f"   дохід {money(ln.income)}")
+        out.append(f"   дохід {money2(ln.income, ln.income_usd)}")
         if ln.expenses:
             out.append(f"   − ремонт/ТО {money(ln.expenses)}")
         if ln.fee:
             out.append(f"   − управління {money(ln.fee)}")
-        out.append(f"   = <b>{money(ln.net)}</b>")
+        out.append(f"   = <b>{money2(ln.net, ln.net_usd)}</b>")
     out.append("\n━━━━━━━━━━")
-    out.append(f"Дохід: {money(st.income)}")
+    out.append(f"Дохід: {money2(st.income, st.income_usd)}")
     out.append(f"Ремонт/ТО: −{money(st.expenses)}")
     if st.fee:
         out.append(f"Управління: −{money(st.fee)}")
-    out.append(f"<b>До виплати: {money(st.payable)}</b>")
-    if st.paid:
-        out.append(f"Вже виплачено: {money(st.paid)}")
-        out.append(f"<b>Залишок: {money(st.remaining)}</b>")
+    out.append(f"<b>До виплати: {money2(st.payable, st.payable_usd)}</b>")
+    if st.paid or st.paid_usd:
+        out.append(f"Вже виплачено: {money2(st.paid, st.paid_usd)}")
+        out.append(f"<b>Залишок: {money2(st.remaining, st.remaining_usd)}</b>")
+    if st.payable_usd:
+        out.append("<i>Долари виплачуються доларами; ремонт і комісія — з гривневої частини.</i>")
     return "\n".join(out)
