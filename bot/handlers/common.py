@@ -21,9 +21,9 @@ def today() -> dt.date:
 
 
 class AccessMiddleware(BaseMiddleware):
-    """Decides who is writing: manager (ADMIN_IDS or a manager user) or investor
-    (linked to one investor's cars). Sets data["role"] and data["investor_id"].
-    Strangers can only learn their Telegram id or accept an investor invite link."""
+    """Decides who is writing: manager (ADMIN_IDS or a manager user), investor (linked to one
+    investor's cars) or driver. Sets data["role"], data["investor_id"] and data["driver_id"].
+    Strangers can only learn their Telegram id or accept an invite link."""
 
     def __init__(self, fleet_id: int):
         self.fleet_id = fleet_id
@@ -34,13 +34,21 @@ class AccessMiddleware(BaseMiddleware):
         data["fleet_id"] = self.fleet_id
         if user is None:
             return
-        role, investor_id = await resolve_role(user.id, self.fleet_id)
+        role, linked_id = await resolve_role(user.id, self.fleet_id)
         data["role"] = role
-        data["investor_id"] = investor_id
+        data["investor_id"] = linked_id if role == "investor" else None
+        data["driver_id"] = linked_id if role == "driver" else None
         data["is_admin"] = role == "manager"
+        text = event.text if isinstance(event, Message) else None
+        if text and text.startswith("/start drv_"):
+            if role in ("manager", "investor"):  # do not burn the one-time link
+                return await event.answer(
+                    "Це посилання для водія, а ваш акаунт уже має інший доступ до бота. "
+                    "Перешліть посилання водію.")
+            from .driver_access import accept_driver_invite
+            return await accept_driver_invite(event, self.fleet_id, text.split("drv_", 1)[1].strip())
         if role:
             return await handler(event, data)
-        text = event.text if isinstance(event, Message) else None
         if text and text.startswith("/start inv_"):
             from .invites import accept_invite
             return await accept_invite(event, self.fleet_id, text.split("inv_", 1)[1].strip())
@@ -66,6 +74,9 @@ async def resolve_role(tg_id: int, fleet_id: int) -> tuple[str | None, int | Non
     for u in users:
         if u.role == Role.INVESTOR and u.investor_id:
             return "investor", u.investor_id
+    for u in users:
+        if u.role == Role.DRIVER and u.driver_id:
+            return "driver", u.driver_id
     return None, None
 
 
@@ -118,5 +129,5 @@ async def more(m: Message):
         "/rate — курс долара (для окупності)\n"
         "/myid — мій Telegram ID\n"
         "/help — інструкція",
-        reply_markup=ikb([[("➕ Додати авто", "addcar")]]),
+        reply_markup=ikb([[("🤖 Бот для водіїв", "dr_home")], [("➕ Додати авто", "addcar")]]),
     )

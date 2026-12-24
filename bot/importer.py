@@ -17,7 +17,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import (
-    Car, CarStatus, Driver, Expense, Investor, PayMethod, Payment, Payout, Rental, RentPeriod,
+    Car, CarIssue, CarStatus, Driver, Expense, Investor, PayMethod, Payment, PaymentClaim, Payout,
+    Rental, RentPeriod, User,
 )
 from .util import normalize_plate
 
@@ -140,14 +141,29 @@ def _find_row(rows, label: str, default: int) -> int:
     return default
 
 
+async def _detach_users(s: AsyncSession, fleet_id: int) -> list[tuple[User, str | None, str | None]]:
+    """Investor and driver rows are about to be replaced: unlink Telegram users, remember names."""
+    links = []
+    for u in (await s.execute(select(User).where(User.fleet_id == fleet_id))).scalars().all():
+        inv = await s.get(Investor, u.investor_id) if u.investor_id else None
+        drv = await s.get(Driver, u.driver_id) if u.driver_id else None
+        if inv or drv:
+            links.append((u, inv.name.lower() if inv else None, drv.name.lower() if drv else None))
+            u.investor_id = u.driver_id = None
+    await s.flush()
+    return links
+
+
 async def import_sheet(s: AsyncSession, fleet_id: int, rows: list[list[str]],
                        replace: bool = False) -> ImportReport:
     report = ImportReport()
     existing = (await s.execute(select(func.count(Car.id)).where(Car.fleet_id == fleet_id))).scalar()
     if existing and not replace:
         raise ValueError("У базі вже є авто. Імпорт можливий лише в порожню базу.")
+    links = []
     if existing and replace:
-        for model in (Payment, Expense, Rental, Payout, Car, Driver, Investor):
+        links = await _detach_users(s, fleet_id)
+        for model in (PaymentClaim, CarIssue, Payment, Expense, Rental, Payout, Car, Driver, Investor):
             await s.execute(delete(model).where(model.fleet_id == fleet_id))
         await s.flush()
 
@@ -259,5 +275,11 @@ async def import_sheet(s: AsyncSession, fleet_id: int, rows: list[list[str]],
 
     report.investors = len(investors)
     report.drivers = len(drivers)
+    await s.flush()
+    for user, inv_name, drv_name in links:  # the same people keep their access after re-import
+        if inv_name in investors:
+            user.investor_id = investors[inv_name].id
+        if drv_name in drivers:
+            user.driver_id = drivers[drv_name].id
     await s.commit()
     return report

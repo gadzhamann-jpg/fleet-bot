@@ -48,6 +48,26 @@ class Currency(StrEnum):
     USD = "USD"
 
 
+class Remind(StrEnum):
+    """When drivers get the rent reminder."""
+    DAY = "day"            # on the payment day
+    EVE = "eve"            # the day before
+    OFF = "off"
+
+
+class ClaimStatus(StrEnum):
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"  # withdrawn by the driver, or the confirmed payment was undone
+
+
+class IssueStatus(StrEnum):
+    NEW = "new"
+    SEEN = "seen"
+    DONE = "done"
+
+
 class Role(StrEnum):
     OWNER = "owner"        # fleet owner/manager (Andriy)
     MANAGER = "manager"    # helper with full rights
@@ -74,6 +94,10 @@ class Fleet(Base):
     default_fee_per_car: Mapped[int] = mapped_column(Integer, default=1000)  # UAH / month
     # Used only for estimates (payback, "≈" totals). Money itself is kept in its own currency.
     usd_rate: Mapped[float] = mapped_column(Float, default=45.0, server_default="45")
+    # Driver bot settings (changed by the manager in the bot)
+    driver_show_debt: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    driver_card: Mapped[str | None] = mapped_column(String(200))  # card number shown to drivers
+    driver_remind: Mapped[str] = mapped_column(String(10), default=Remind.DAY, server_default="day")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -109,6 +133,7 @@ class Driver(Base):
     fleet_id: Mapped[int] = mapped_column(ForeignKey("fleets.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str | None] = mapped_column(String(32))
+    invite_code: Mapped[str | None] = mapped_column(String(32))  # one-time Telegram invite
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     notes: Mapped[str | None] = mapped_column(Text)
 
@@ -202,6 +227,44 @@ class Payout(Base):
     note: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     investor: Mapped[Investor] = relationship()
+
+
+class PaymentClaim(Base):
+    """'I have paid' from a driver. Becomes a Payment only after the manager confirms it."""
+    __tablename__ = "payment_claims"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fleet_id: Mapped[int] = mapped_column(ForeignKey("fleets.id"), index=True)
+    car_id: Mapped[int] = mapped_column(ForeignKey("cars.id"), index=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("drivers.id"), index=True)
+    tg_id: Mapped[int] = mapped_column(BigInteger)          # who to notify about the decision
+    date: Mapped[dt.date] = mapped_column(Date)
+    amount: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3), default=Currency.UAH)
+    method: Mapped[str] = mapped_column(String(10), default=PayMethod.CASH)
+    receipt: Mapped[str | None] = mapped_column(String(255))  # "p:<file id>" photo / "d:<file id>" document
+    status: Mapped[str] = mapped_column(String(10), default=ClaimStatus.PENDING, index=True)
+    payment_id: Mapped[int | None] = mapped_column(Integer)   # no FK: a payment can be undone
+    decided_by: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    car: Mapped[Car] = relationship()
+    driver: Mapped[Driver] = relationship()
+
+
+class CarIssue(Base):
+    """A problem with the car reported by its driver."""
+    __tablename__ = "car_issues"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fleet_id: Mapped[int] = mapped_column(ForeignKey("fleets.id"), index=True)
+    car_id: Mapped[int] = mapped_column(ForeignKey("cars.id"), index=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("drivers.id"), index=True)
+    tg_id: Mapped[int] = mapped_column(BigInteger)
+    date: Mapped[dt.date] = mapped_column(Date)
+    text: Mapped[str] = mapped_column(Text)
+    photos: Mapped[str | None] = mapped_column(Text)          # same format as receipt, one per line
+    status: Mapped[str] = mapped_column(String(10), default=IssueStatus.NEW, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    car: Mapped[Car] = relationship()
+    driver: Mapped[Driver] = relationship()
 
 
 class Meta(Base):

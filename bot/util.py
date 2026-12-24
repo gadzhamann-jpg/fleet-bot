@@ -1,3 +1,4 @@
+import calendar
 import datetime as dt
 import re
 
@@ -45,6 +46,13 @@ def month_bounds(month: str) -> tuple[dt.date, dt.date]:
     start = dt.date(y, m, 1)
     end = dt.date(y + (m == 12), m % 12 + 1, 1)
     return start, end
+
+
+def add_month(d: dt.date, n: int) -> dt.date:
+    """31.01 + 1 month = 28.02 (or 29.02)"""
+    idx = d.year * 12 + d.month - 1 + n
+    y, m = idx // 12, idx % 12 + 1
+    return dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
 def month_title(month: str) -> str:
