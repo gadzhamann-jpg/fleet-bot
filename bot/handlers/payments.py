@@ -2,7 +2,7 @@ import datetime as dt
 import re
 from html import escape as e
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -11,10 +11,11 @@ from aiogram.types import CallbackQuery, Message
 from ..db import Session
 from ..keyboards import BTN_PAY, DATE_KB, METHOD_KB, amount_kb, car_picker, ikb
 from ..models import Payment, PayMethod
-from ..services import current_rental, find_cars, get_car, list_cars
+from ..services import current_rental, find_cars, get_car, list_cars, pending_claims
 from ..texts import fmt_date
 from ..util import is_usd, money, parse_amount, parse_user_date
 from .common import today
+from .driver_requests import claim_payment_undone
 
 router = Router(name="payments")
 
@@ -165,6 +166,7 @@ async def _save(msg: Message, state: FSMContext, fleet_id: int, d: dt.date, uid:
         s.add(p)
         await s.commit()
         car = await get_car(s, data["car_id"])
+        claim = next((x for x in await pending_claims(s, fleet_id) if x.car_id == car.id), None)
     text = (f"✅ Оплату записано\n🚗 <b>{e(car.plate)}</b> {e(car.model)}\n"
             f"{money(p.amount, p.currency)} · {'💳 картка' if p.method == 'card' else '💵 готівка'} · {fmt_date(d)}")
     rows = [[("↩️ Скасувати запис", f"undo:pay:{p.id}"), ("🚗 Картка авто", f"car:{car.id}")]]
@@ -174,6 +176,10 @@ async def _save(msg: Message, state: FSMContext, fleet_id: int, d: dt.date, uid:
                  "Якщо водій здає авто, натисніть «🚪 Водій здав авто», "
                  "тоді бот не рахуватиме по ньому борг і не нагадуватиме.")
         rows.append([("🚪 Водій здав авто", f"drvend:{car.id}")])
+    if claim:
+        text += (f"\n\n⚠️ Водій повідомляв про оплату {money(claim.amount, claim.currency)} від {fmt_date(claim.date)}. "
+                 "Якщо це вона, натисніть кнопку, щоб не записати двічі.")
+        rows.append([("☑️ Так, це та сама оплата", f"cl_dup:{claim.id}:{p.id}")])
     kb = ikb(rows)
     if edit:
         await msg.edit_text(text, reply_markup=kb)
@@ -208,7 +214,7 @@ async def quick_pay(m: Message, state: FSMContext, fleet_id: int):
 
 
 @router.callback_query(F.data.startswith("undo:pay:"))
-async def undo_pay(c: CallbackQuery):
+async def undo_pay(c: CallbackQuery, bot: Bot):
     pid = int(c.data.split(":")[2])
     async with Session() as s:
         p = await s.get(Payment, pid)
@@ -217,3 +223,4 @@ async def undo_pay(c: CallbackQuery):
             await s.commit()
     await c.message.edit_text("↩️ Запис оплати видалено.")
     await c.answer()
+    await claim_payment_undone(bot, pid)

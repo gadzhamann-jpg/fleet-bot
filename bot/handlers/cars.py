@@ -134,6 +134,7 @@ async def drv_menu(c: CallbackQuery, state: FSMContext):
     r = current_rental(car)
     rows = [[("👤 Новий водій", f"drvnew:{cid}")]]
     if r:
+        rows.append([("🤖 Доступ водія до бота", f"dr_acc:{r.driver_id}")])
         rows.append([("💵 Змінити суму оренди", f"drvrent:{cid}")])
         rows.append([("🚪 Водій здав авто", f"drvend:{cid}")])
     rows.append(CANCEL_ROW)

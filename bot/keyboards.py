@@ -1,3 +1,4 @@
+from aiogram import F
 from aiogram.types import (
     InlineKeyboardButton as B, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup,
 )
@@ -21,6 +22,9 @@ MAIN_MENU = ReplyKeyboardMarkup(
     resize_keyboard=True,
     is_persistent=True,
 )
+
+# Menu buttons and commands must not be taken for an answer in a dialog.
+NOT_MENU = ~F.text.in_({BTN_PAY, BTN_EXP, BTN_DEBT, BTN_CARS, BTN_INV, BTN_MORE}) & ~F.text.startswith("/")
 
 
 def ikb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:

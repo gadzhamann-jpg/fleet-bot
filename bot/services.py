@@ -5,14 +5,15 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from .models import (
-    Car, CarStatus, ChargeTo, Currency, Expense, Fleet, Investor, Payment, Payout, Rental, RentPeriod,
+    Car, CarIssue, CarStatus, ChargeTo, ClaimStatus, Currency, Expense, Fleet, Investor, IssueStatus,
+    Payment, PaymentClaim, Payout, Rental, RentPeriod,
 )
-from .util import month_bounds, plate_key
+from .util import add_month, month_bounds, plate_key
 
 
 # ---------- cars ----------
@@ -329,3 +330,72 @@ async def investor_payouts(s: AsyncSession, investor_id: int, limit: int = 24) -
 async def usd_rate(s: AsyncSession, fleet_id: int) -> float:
     fleet = await s.get(Fleet, fleet_id)
     return (fleet.usd_rate if fleet else None) or 45.0
+
+
+# ---------- driver bot ----------
+
+@dataclass
+class RentStatus:
+    """Where a driver stands with the rent of one car. Same rule as debtors():
+    the next payment is due one period after the last recorded one, whatever its amount."""
+    car: Car
+    rental: Rental
+    last: Payment | None
+    due: dt.date | None      # first unpaid payment date; None while the car is in repair
+    overdue_days: int        # negative: days left until the payment
+    owed: int                # rent for all payment dates up to today, in rental currency
+
+
+async def driver_rentals(s: AsyncSession, driver_id: int) -> list[Rental]:
+    q = (select(Rental).join(Car, Car.id == Rental.car_id)
+         .where(Rental.driver_id == driver_id, Rental.end_date.is_(None), Car.status != CarStatus.SOLD)
+         .options(selectinload(Rental.car), selectinload(Rental.driver)).order_by(Car.plate))
+    return list((await s.execute(q)).scalars())
+
+
+async def rent_status(s: AsyncSession, r: Rental, today: dt.date) -> RentStatus:
+    # A changed rent starts a new Rental row, so look from this driver's first rental of the car.
+    # Payments imported from the sheet have no driver.
+    since = (await s.execute(select(func.min(Rental.start_date)).where(
+        Rental.car_id == r.car_id, Rental.driver_id == r.driver_id))).scalar()
+    last = (await s.execute(select(Payment).where(
+        Payment.car_id == r.car_id, Payment.date >= since,
+        or_(Payment.driver_id == r.driver_id, Payment.driver_id.is_(None)))
+        .order_by(Payment.date.desc(), Payment.id.desc()).limit(1))).scalars().first()
+    if r.car.status != CarStatus.ACTIVE:
+        return RentStatus(r.car, r, last, None, 0, 0)
+
+    def due_date(n: int) -> dt.date:
+        """n-th unpaid payment date, from 0."""
+        base, n = (last.date, n + 1) if last else (r.start_date, n)
+        return add_month(base, n) if r.period == RentPeriod.MONTH else base + dt.timedelta(days=7 * n)
+
+    periods = 0
+    while due_date(periods) <= today:
+        periods += 1
+    due = due_date(0)
+    return RentStatus(r.car, r, last, due, (today - due).days, periods * r.rent_amount)
+
+
+async def driver_payments(s: AsyncSession, driver_id: int, limit: int = 10) -> list[Payment]:
+    """Only payments recorded for this driver: imported ones may belong to a previous driver."""
+    q = (select(Payment).where(Payment.driver_id == driver_id).options(selectinload(Payment.car))
+         .order_by(Payment.date.desc(), Payment.id.desc()).limit(limit))
+    return list((await s.execute(q)).scalars())
+
+
+async def pending_claims(s: AsyncSession, fleet_id: int, driver_id: int | None = None) -> list[PaymentClaim]:
+    q = (select(PaymentClaim).where(PaymentClaim.fleet_id == fleet_id,
+                                    PaymentClaim.status == ClaimStatus.PENDING)
+         .options(selectinload(PaymentClaim.car), selectinload(PaymentClaim.driver)).order_by(PaymentClaim.id))
+    if driver_id is not None:
+        q = q.where(PaymentClaim.driver_id == driver_id)
+    return list((await s.execute(q)).scalars())
+
+
+async def open_issues(s: AsyncSession, fleet_id: int, driver_id: int | None = None) -> list[CarIssue]:
+    q = (select(CarIssue).where(CarIssue.fleet_id == fleet_id, CarIssue.status != IssueStatus.DONE)
+         .options(selectinload(CarIssue.car), selectinload(CarIssue.driver)).order_by(CarIssue.id))
+    if driver_id is not None:
+        q = q.where(CarIssue.driver_id == driver_id)
+    return list((await s.execute(q)).scalars())

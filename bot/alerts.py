@@ -11,8 +11,8 @@ from sqlalchemy import select
 
 from . import config
 from .db import Session
-from .models import Role, User
-from .services import debtors, insurance_alerts
+from .models import Fleet, Meta, Remind, Role, User
+from .services import debtors, driver_rentals, insurance_alerts, open_issues, pending_claims, rent_status
 from .texts import fmt_date, _debt_line
 
 log = logging.getLogger(__name__)
@@ -23,6 +23,8 @@ async def build_digest(fleet_id: int, today: dt.date) -> str | None:
     async with Session() as s:
         ins = await insurance_alerts(s, fleet_id, today, config.INSURANCE_WARN_DAYS)
         debts = [r for r in await debtors(s, fleet_id, today) if r.level == "red"]
+        claims = await pending_claims(s, fleet_id)
+        issues = await open_issues(s, fleet_id)
     parts = []
     if ins:
         parts.append("🛡 <b>Страховка</b>")
@@ -34,6 +36,13 @@ async def build_digest(fleet_id: int, today: dt.date) -> str | None:
     if debts:
         parts.append(f"\n🔴 <b>Прострочені оплати ({len(debts)})</b>")
         parts += [_debt_line(r) for r in debts]
+    if claims or issues:
+        parts.append("\n🤖 <b>Від водіїв</b>")
+        if claims:
+            parts.append(f"• оплат чекають підтвердження: {len(claims)}")
+        if issues:
+            parts.append(f"• невирішених проблем з авто: {len(issues)}")
+        parts.append("Відкрити: ⚙️ Ще → 🤖 Бот для водіїв")
     if not parts:
         return None
     return f"🔔 <b>Нагадування на {fmt_date(today)}</b>\n\n" + "\n".join(parts)
@@ -97,7 +106,6 @@ async def monthly_reports_loop(bot: Bot, fleet_id: int):
     """On the 1st of each month at ALERT_HOUR send investors last month's report
     (turn off with INVESTOR_MONTHLY_REPORT=0). Remembered in the meta table so a restart
     does not send twice."""
-    from .models import Meta
     from .util import shift_month
     while True:
         try:
@@ -115,4 +123,59 @@ async def monthly_reports_loop(bot: Bot, fleet_id: int):
                     log.info("Monthly investor reports for %s sent: %s", month, n)
         except Exception:
             log.exception("monthly report loop error")
+        await asyncio.sleep(300)
+
+
+OVERDUE_REMIND_DAYS = (2, 5, 8, 11, 14)  # then the manager deals with it
+
+
+async def send_driver_reminders(bot: Bot, fleet_id: int, today: dt.date) -> int:
+    """Remind linked drivers about the rent: on the payment day (or the day before, see
+    Fleet.driver_remind) and a few times after it if nothing is recorded."""
+    from .handlers.driver_view import PAY_KB, reminder_text
+    out = []
+    async with Session() as s:
+        fleet = await s.get(Fleet, fleet_id)
+        if fleet.driver_remind == Remind.OFF:
+            return 0
+        users = (await s.execute(select(User).where(
+            User.fleet_id == fleet_id, User.active.is_(True), User.role == Role.DRIVER,
+            User.driver_id.is_not(None)))).scalars().all()
+        for u in users:
+            if await pending_claims(s, fleet_id, u.driver_id):
+                continue  # says it is paid, waiting for the manager
+            for r in await driver_rentals(s, u.driver_id):
+                st = await rent_status(s, r, today)
+                if st.due is None:
+                    continue
+                first = -1 if fleet.driver_remind == Remind.EVE else 0
+                if st.overdue_days == first or st.overdue_days in OVERDUE_REMIND_DAYS:
+                    out.append((u.tg_id, reminder_text(st, fleet)))
+    sent = 0
+    for tg_id, text in out:
+        try:
+            await bot.send_message(tg_id, text, reply_markup=PAY_KB)
+            sent += 1
+        except Exception as ex:
+            log.warning("driver reminder to %s failed: %s", tg_id, ex)
+    return sent
+
+
+async def driver_reminders_loop(bot: Bot, fleet_id: int):
+    """Once a day from ALERT_HOUR; remembered in the meta table so a restart does not send twice."""
+    while True:
+        try:
+            now = dt.datetime.now(config.TZ)
+            if config.ALERT_HOUR <= now.hour < 21:
+                key = f"driver_reminders_{now.date()}"
+                async with Session() as s:
+                    done = await s.get(Meta, key)
+                    if not done:
+                        s.add(Meta(key=key, value="sent"))
+                        await s.commit()
+                if not done:
+                    n = await send_driver_reminders(bot, fleet_id, now.date())
+                    log.info("Driver reminders sent: %s", n)
+        except Exception:
+            log.exception("driver reminders loop error")
         await asyncio.sleep(300)
