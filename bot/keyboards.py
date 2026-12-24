@@ -52,6 +52,7 @@ def amount_kb(suggest: list[int], currency: str = "UAH",
             label = f"{a:,}".replace(",", " ")
             row.append((f"${label}" if currency == "USD" else label, f"amt:{a}"))
     rows = [row[:3]] if row else []
+    rows.append([("✍️ Інша сума", "amt_other")])
     if extra:
         rows.append([extra])
     rows.append(CANCEL_ROW)

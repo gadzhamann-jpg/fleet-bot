@@ -81,7 +81,7 @@ def _amount_prompt(car, r, cur: str):
     suggest = [r.rent_amount, r.rent_amount * 2] if same else []
     cur_name = "доларах ($)" if cur == "USD" else "гривнях"
     text = (f"🚗 <b>{e(car.plate)}</b> {e(car.model)}{who}\n\n"
-            f"Скільки отримали в <b>{cur_name}</b>? Оберіть або напишіть суму.")
+            f"Скільки отримали в <b>{cur_name}</b>? Оберіть суму або натисніть «✍️ Інша сума».")
     other = ("💱 Отримав у гривнях", "cur:UAH") if cur == "USD" else ("💱 Отримав у доларах", "cur:USD")
     return text, amount_kb(suggest, cur, extra=other)
 
@@ -96,6 +96,15 @@ async def pay_currency(c: CallbackQuery, state: FSMContext):
         car = await get_car(s, d["car_id"])
     text, kb = _amount_prompt(car, current_rental(car), cur)
     await c.message.edit_text(text, reply_markup=kb)
+
+
+@router.callback_query(PayFlow.amount, F.data == "amt_other")
+async def pay_amount_other(c: CallbackQuery, state: FSMContext):
+    await c.answer()
+    cur = (await state.get_data()).get("currency", "UAH")
+    example = "480$" if cur == "USD" else "4250"
+    await c.message.edit_text(f"✍️ Напишіть суму, яку фактично отримали, наприклад <code>{example}</code>",
+                              reply_markup=ikb([[("✖️ Скасувати", "cancel")]]))
 
 
 @router.callback_query(PayFlow.amount, F.data.startswith("amt:"))
@@ -158,7 +167,14 @@ async def _save(msg: Message, state: FSMContext, fleet_id: int, d: dt.date, uid:
         car = await get_car(s, data["car_id"])
     text = (f"✅ Оплату записано\n🚗 <b>{e(car.plate)}</b> {e(car.model)}\n"
             f"{money(p.amount, p.currency)} · {'💳 картка' if p.method == 'card' else '💵 готівка'} · {fmt_date(d)}")
-    kb = ikb([[("↩️ Скасувати запис", f"undo:pay:{p.id}"), ("🚗 Картка авто", f"car:{car.id}")]])
+    rows = [[("↩️ Скасувати запис", f"undo:pay:{p.id}"), ("🚗 Картка авто", f"car:{car.id}")]]
+    r = current_rental(car)
+    if r and r.currency == p.currency and 0 < p.amount < r.rent_amount:
+        text += (f"\n\nЦе менше за оренду ({money(r.rent_amount, r.currency)}). "
+                 "Якщо водій здає авто, натисніть «🚪 Водій здав авто», "
+                 "тоді бот не рахуватиме по ньому борг і не нагадуватиме.")
+        rows.append([("🚪 Водій здав авто", f"drvend:{car.id}")])
+    kb = ikb(rows)
     if edit:
         await msg.edit_text(text, reply_markup=kb)
     else:
