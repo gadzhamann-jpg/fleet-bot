@@ -407,3 +407,27 @@ async def test_monthly_report_sent_to_investor(h):
     assert n == 1
     last = h.bot.session.sent[-1]
     assert last.chat_id == 888 and "Листопад 2026" in last.text and "Пожар" in last.text
+
+
+async def test_custom_amount_partial_week_and_driver_leaves(h):
+    from bot.handlers.common import today
+    from bot.services import current_rental, debtors
+    from bot.db import Session
+    car = await _car("KA 6200 PB")  # Camry 70
+    rent = current_rental(car).rent_amount
+    await h.text("💰 Оплата")
+    t = await h.text("6200")  # two cars have 6200 (Camry and Jetta): bot asks which one
+    assert "кілька" in t
+    await h.click(h.button("Camry"))
+    assert "Інша сума" in str(h.bot.session.last_markup())
+    t = await h.click("amt_other")
+    assert "4250" in t
+    await h.text("4250")
+    await h.click("m:cash")
+    t = await h.click("d:0")
+    assert "4 250 грн" in t and "менше за оренду" in t and rent > 4250
+    t = await h.click(h.button("Водій здав авто"))
+    assert "простої" in t
+    async with Session() as s:
+        far = today() + dt.timedelta(days=30)
+        assert all(r.car.plate != "KA 6200 PB" for r in await debtors(s, car.fleet_id, far))
