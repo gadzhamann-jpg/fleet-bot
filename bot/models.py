@@ -267,6 +267,30 @@ class CarIssue(Base):
     driver: Mapped[Driver] = relationship()
 
 
+class WebLogin(Base):
+    """One-time login to the web panel, issued by the bot. Only hashes are stored."""
+    __tablename__ = "web_logins"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fleet_id: Mapped[int] = mapped_column(ForeignKey("fleets.id"))
+    tg_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    name: Mapped[str | None] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), index=True)  # link
+    code_hash: Mapped[str] = mapped_column(String(64), index=True)   # 8 digits typed on another device
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime)        # UTC
+
+
+class WebSession(Base):
+    """A browser signed in to the web panel."""
+    __tablename__ = "web_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fleet_id: Mapped[int] = mapped_column(ForeignKey("fleets.id"))
+    tg_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    name: Mapped[str | None] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), index=True)
+    csrf: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime)        # UTC
+
+
 class Meta(Base):
     """Key-value flags, e.g. which one-time data fixes already ran."""
     __tablename__ = "meta"

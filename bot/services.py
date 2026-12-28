@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from .models import (
-    Car, CarIssue, CarStatus, ChargeTo, ClaimStatus, Currency, Expense, Fleet, Investor, IssueStatus,
+    Car, CarIssue, CarStatus, ChargeTo, ClaimStatus, Currency, Driver, Expense, Fleet, Investor, IssueStatus,
     Payment, PaymentClaim, Payout, Rental, RentPeriod,
 )
 from .util import add_month, month_bounds, plate_key
@@ -59,6 +59,47 @@ def car_label(car: Car) -> str:
 
 async def last_payment_date(s: AsyncSession, car_id: int) -> dt.date | None:
     return (await s.execute(select(func.max(Payment.date)).where(Payment.car_id == car_id))).scalar()
+
+
+# ---------- changes to a car (the bot and the web panel do the same thing) ----------
+
+async def set_status(car: Car, status: str, today: dt.date):
+    car.status = status
+    if status in (CarStatus.IDLE, CarStatus.SOLD) and (r := current_rental(car)):
+        r.end_date = today
+
+
+async def change_rent(s: AsyncSession, car: Car, amount: int, currency: str, period: str, today: dt.date):
+    """Same driver, new terms: a new rental row, so the old terms stay in history."""
+    r = current_rental(car)
+    if r.start_date >= today:  # terms set today are simply corrected
+        r.rent_amount, r.currency, r.period = amount, currency, period
+        return
+    r.end_date = today - dt.timedelta(days=1)
+    s.add(Rental(fleet_id=car.fleet_id, car_id=car.id, driver_id=r.driver_id, start_date=today,
+                 rent_amount=amount, period=period, currency=currency, deposit=r.deposit))
+    car.status = CarStatus.ACTIVE
+
+
+async def assign_driver(s: AsyncSession, car: Car, name: str, phone: str | None, amount: int,
+                        currency: str, period: str, today: dt.date, deposit: int | None = None) -> Driver:
+    """Gives the car to a driver: an existing one with the same name, or a new one."""
+    if r := current_rental(car):
+        r.end_date = today
+    # Compared in Python: SQLite cannot lower-case Cyrillic.
+    drivers = (await s.execute(select(Driver).where(Driver.fleet_id == car.fleet_id))).scalars()
+    drv = next((d for d in drivers if d.name.lower() == name.lower()), None)
+    if drv is None:
+        drv = Driver(fleet_id=car.fleet_id, name=name, phone=phone)
+        s.add(drv)
+        await s.flush()
+    elif phone:
+        drv.phone = phone
+    drv.active = True
+    s.add(Rental(fleet_id=car.fleet_id, car_id=car.id, driver_id=drv.id, start_date=today,
+                 rent_amount=amount, period=period, currency=currency, deposit=deposit))
+    car.status = CarStatus.ACTIVE
+    return drv
 
 
 # ---------- debts ----------
@@ -224,6 +265,20 @@ async def statement(s: AsyncSession, inv: Investor, month: str) -> Statement:
         else:
             st.paid_usd = paid
     return st
+
+
+async def record_payout(s: AsyncSession, inv: Investor, month: str, amount: int, currency: str,
+                        paid_at: dt.date, uid: int) -> Payout:
+    """Remembers the numbers of the statement at the moment of the payout."""
+    st = await statement(s, inv, month)
+    if currency == Currency.USD:
+        snap = dict(income=st.income_usd, expenses=0, fee=0)
+    else:
+        snap = dict(income=st.income, expenses=st.expenses, fee=st.fee)
+    p = Payout(fleet_id=inv.fleet_id, investor_id=inv.id, month=month, amount=amount,
+               currency=currency, paid_at=paid_at, created_by=uid, **snap)
+    s.add(p)
+    return p
 
 
 async def list_investors(s: AsyncSession, fleet_id: int) -> list[Investor]:

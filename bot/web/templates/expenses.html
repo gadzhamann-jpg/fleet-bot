@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "macros.html" import hidden, post, month_nav, car_select, options with context %}
+{% block title %}Витрати{% endblock %}
+{% block main %}
+{% set list_url = "/expenses?month=" ~ month ~ ("&car=%d"|format(car_id) if car_id else "") %}
+{% set sel = edit.car_id if edit else (new_car or car_id) %}
+<header class="head"><div><h1>Витрати</h1>{{ month_nav("/expenses", "&car=%d"|format(car_id) if car_id else "") }}</div><b class="sum">{{ totals.UAH|money }}</b></header>
+<section class="card" id="form"><h2>{{ "Виправити витрату" if edit else "Записати витрату" }}</h2>
+<form method="post" action="/expenses/save">{{ hidden(list_url) }}{% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+<div class="fields">{{ car_select(cars, sel) }}
+<label>Категорія<select name="category">{{ options(CATEGORIES, edit.category if edit else "repair") }}</select></label>
+<label>Сума, грн<input name="amount" inputmode="numeric" required value="{{ edit.amount if edit }}"></label>
+<label>Дата<input type="date" name="date" required max="{{ today }}" value="{{ edit.date if edit else today }}"></label>
+<label>Хто платить<select name="charge_to">{{ options({"investor": "інвестор (з його доходу)", "fleet": "автопарк", "driver": "водій"}, edit.charge_to if edit else "investor") }}</select></label>
+<label>Опис<input name="description" maxlength="500" value="{{ edit.description or "" if edit }}"></label></div>
+<button class="btn">{{ "Зберегти" if edit else "Записати" }}</button>{% if edit %} <a href="{{ list_url }}">Скасувати</a>{% else %} <span class="fine">Щоб додати фото чека, запишіть витрату через бота.</span>{% endif %}</form></section>
+{% include "_filter.html" %}
+<div class="scroll"><table class="stack"><thead><tr><th>Дата</th><th>Авто</th><th>Категорія</th><th>Опис</th><th>Сума</th><th>Платить</th><th></th></tr></thead><tbody>
+{% for x in items %}<tr><td data-l="Дата" class="n">{{ x.date|day }}</td><td data-l="Авто"><a href="/cars/{{ x.car_id }}">{{ x.car.model }} · {{ x.car.plate }}</a></td><td data-l="Категорія">{{ CATEGORIES.get(x.category, x.category) }}</td><td data-l="Опис">{{ x.description or "" }}{% if x.photo_file_id %} <a href="/receipt/expense/{{ x.id }}" target="_blank">чек</a>{% endif %}</td><td data-l="Сума" class="n"><b>{{ x.amount|money }}</b></td><td data-l="Платить">{{ CHARGE[x.charge_to] }}</td>
+<td class="acts"><a href="{{ list_url }}&amp;edit={{ x.id }}#form">Змінити</a>{{ post("/expenses/%d/delete"|format(x.id), "Видалити", "Видалити витрату %s за %s?"|format(x.amount|money, x.date|day), to=list_url) }}</td></tr>
+{% else %}<tr><td colspan="7">За цей місяць витрат немає.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

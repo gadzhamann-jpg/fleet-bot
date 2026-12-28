@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Водії{% endblock %}
+{% block main %}
+<header class="head"><h1>Водії</h1></header>
+<div class="scroll"><table class="stack"><thead><tr><th>Водій</th><th>Телефон</th><th>Авто</th><th>Оренда</th><th>Остання оплата</th><th>Наступна</th><th>До сплати</th><th>Бот</th></tr></thead><tbody>
+{% for x in rows %}{% set st = x.st %}<tr><td data-l="Водій"><a href="/drivers/{{ x.driver.id }}"><b>{{ x.driver.name }}</b></a></td><td data-l="Телефон" class="n">{% if x.driver.phone %}<a href="tel:{{ x.driver.phone }}">{{ x.driver.phone }}</a>{% endif %}</td><td data-l="Авто"><a href="/cars/{{ st.car.id }}">{{ st.car.model }} · {{ st.car.plate }}</a></td><td data-l="Оренда" class="n">{{ st.rental.rent_amount|money(st.rental.currency) }}/{{ "міс" if st.rental.period == "month" else "тиж" }}</td><td data-l="Остання оплата" class="n">{{ st.last.date|day if st.last else "ще не було" }}</td><td data-l="Наступна" class="n">{% if st.due %}{{ st.due|day }}{% else %}<span class="tag idle">{{ STATUS[st.car.status] }}</span>{% endif %}</td><td data-l="До сплати" class="n">{% if st.owed %}<b{% if st.overdue_days > 1 %} class="warn"{% endif %}>{{ st.owed|money(st.rental.currency) }}</b>{% if st.overdue_days > 0 %} · {{ st.overdue_days|days }}{% endif %}{% else %}—{% endif %}</td><td data-l="Бот">{% if x.driver.id in linked %}<span class="tag ok">підключений</span>{% else %}<span class="mute">ні</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8">Водіїв ще немає. Водія додають на сторінці авто.</td></tr>{% endfor %}</tbody></table></div>
+<p class="fine">«До сплати» рахується так само, як у боті водія: оренда за всі дати оплати після останнього запису. Часткова оплата теж пересуває дату.</p>
+{% if former %}<section><h2>Зараз без авто</h2><ul class="list">{% for d in former %}<li><a href="/drivers/{{ d.id }}">{{ d.name }}</a><b>{{ d.phone or "" }}</b></li>{% endfor %}</ul></section>{% endif %}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "macros.html" import hidden, month_nav with context %}
+{% block title %}Інвестори{% endblock %}
+{% block main %}
+<header class="head"><div><h1>Інвестори</h1>{{ month_nav("/investors") }}</div><a class="btn ghost" href="/export.xlsx?month={{ month }}">Завантажити Excel</a></header>
+<div class="kpis three">
+<div><b>{{ money2(total.payable, total.payable_usd) }}</b><span>до виплати за місяць, без своїх авто</span></div>
+<div><b>{{ money2(total.paid, total.paid_usd) }}</b><span>уже виплачено</span></div>
+<div><b>{{ total.fee|money }}</b><span>комісія управління</span></div></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Інвестор</th><th>Авто</th><th>Оренда</th><th>Витрати</th><th>Комісія</th><th>До виплати</th><th>Виплачено</th><th>Залишок</th></tr></thead><tbody>
+{% for st in sts %}<tr><td data-l="Інвестор"><a href="/investors/{{ st.investor.id }}?month={{ month }}"><b>{{ st.investor.name }}</b></a>{% if st.investor.is_own %} <span class="mute">свої</span>{% endif %}</td><td data-l="Авто" class="n">{{ st.lines|length }}</td><td data-l="Оренда" class="n">{{ money2(st.income, st.income_usd) }}</td><td data-l="Витрати" class="n">{{ st.expenses|money }}</td><td data-l="Комісія" class="n">{{ st.fee|money }}</td><td data-l="До виплати" class="n"><b>{{ money2(st.payable, st.payable_usd) }}</b></td>
+{% if st.investor.is_own %}<td></td><td></td>{% else %}<td data-l="Виплачено" class="n">{{ money2(st.paid, st.paid_usd) }}</td><td data-l="Залишок" class="n">{% if (st.paid or st.paid_usd) and st.remaining <= 0 and st.remaining_usd <= 0 %}<span class="tag ok">виплачено</span>{% else %}{{ money2(st.remaining, st.remaining_usd) }}{% endif %}</td>{% endif %}</tr>
+{% else %}<tr><td colspan="8">Інвесторів ще немає.</td></tr>{% endfor %}</tbody></table></div>
+<details class="card"><summary>Додати інвестора</summary><form method="post" action="/investors/save">{{ hidden() }}{% include "_inv_fields.html" %}<button class="btn">Додати</button></form></details>
+{% endblock %}

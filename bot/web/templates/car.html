@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "macros.html" import hidden, post, pay_state, insurance, payback, options with context %}
+{% block title %}{{ car.model }} {{ car.plate }}{% endblock %}
+{% block main %}
+<header class="head"><div><p class="crumb"><a href="/cars">Авто</a></p><h1>{{ car.model }} <span class="plate">{{ car.plate }}</span></h1><p>{{ pay_state(car, debt) }}{% if car.investor %} Інвестор: <a href="/investors/{{ car.investor_id }}">{{ car.investor.name }}</a>{% endif %}</p></div>
+<div class="acts"><a class="btn ghost" href="/expenses?new={{ car.id }}#form">Записати витрату</a><a class="btn" href="/payments?new={{ car.id }}#form">Записати оплату</a></div></header>
+<div class="kpis">
+  <div><b>{{ money2(st.income_month, st.usd_month) }}</b><span>дохід цього місяця</span></div>
+  <div><b>{{ money2(st.income_total, st.usd_total) }}</b><span>дохід за весь час</span></div>
+  <div><b>{{ st.expense_total|money }}</b><span>витрати за весь час</span></div>
+  <div><b>{% if life.payback_pct is not none %}{{ life.payback_pct }}%{% else %}—{% endif %}</b><span>{% if life.payback_pct is none %}окупність: вкажіть ціну купівлі{% else %}окупність: {{ life.returned|money }} з {{ car.purchase_uah|money }}{% if life.months_left %}, ще приблизно {{ life.months_left }} міс{% endif %}{% endif %}</span></div>
+</div>
+<div class="row2 even">
+<section>
+  <h2>Водій і оренда</h2>
+  {% if rental %}
+  <p><a href="/drivers/{{ rental.driver_id }}"><b>{{ rental.driver.name }}</b></a>{% if rental.driver.phone %} · <a href="tel:{{ rental.driver.phone }}">{{ rental.driver.phone }}</a>{% endif %}<br>
+  {{ rental.rent_amount|money(rental.currency) }} за {{ PERIOD[rental.period] }}{% if rental.deposit %}, застава {{ rental.deposit|money }}{% endif %}<br>
+  <span class="mute">Остання оплата: {{ st.last_paid|day }}</span></p>
+  <details class="card"><summary>Змінити оренду</summary>
+  <form method="post" action="/cars/{{ car.id }}/rent">{{ hidden() }}<div class="fields">
+    <label>Нова сума<input name="rent" inputmode="numeric" required value="{{ rental.rent_amount }}"></label>
+    <label>Валюта<select name="currency">{{ options({"UAH": "гривні", "USD": "долари"}, rental.currency) }}</select></label>
+    <label>Платить за<select name="period">{{ options(PERIOD, rental.period) }}</select></label></div>
+    <button class="btn">Зберегти</button></form></details>
+  {% else %}<p class="mute">Водія зараз немає.</p>{% endif %}
+  <details class="card"{% if not rental and car.status != "sold" %} open{% endif %}><summary>{{ "Передати іншому водієві" if rental else "Вказати водія" }}</summary>
+  <form method="post" action="/cars/{{ car.id }}/driver"{% if rental %} data-ask="Оренду водія {{ rental.driver.name }} буде завершено сьогодні. Продовжити?"{% endif %}>{{ hidden() }}<div class="fields">
+    <label>Прізвище та ім'я<input name="name" list="drivers" maxlength="120" required autocomplete="off"></label>
+    <label>Телефон<input name="phone" type="tel" maxlength="32"></label>
+    <label>Сума оренди<input name="rent" inputmode="numeric" required></label>
+    <label>Валюта<select name="currency">{{ options({"UAH": "гривні", "USD": "долари"}, "UAH") }}</select></label>
+    <label>Платить за<select name="period">{{ options(PERIOD, "week") }}</select></label>
+    <label>Застава, грн<input name="deposit" inputmode="numeric"></label></div>
+    <datalist id="drivers">{% for d in drivers %}<option value="{{ d.name }}">{% endfor %}</datalist>
+    <button class="btn">Зберегти</button></form></details>
+  {% if rental %}{{ post("/cars/%d/end"|format(car.id), "Водій здав авто", "Завершити оренду сьогодні? Борг і нагадування по цьому водію зупиняться.", cls="btn ghost") }}{% endif %}
+  {% if car.rentals|length > 1 %}
+  <h3>Історія оренди</h3><ul class="list">{% for r in car.rentals|reverse %}<li><span>{{ r.driver.name }}</span><b>{{ r.rent_amount|money(r.currency) }}</b><small>{{ r.start_date|day }} – {{ r.end_date|day if r.end_date else "зараз" }}</small></li>{% endfor %}</ul>{% endif %}
+</section>
+<section>
+  <h2>Дані авто</h2>
+  <p>Страховка до: {{ insurance(car, left) }}</p>
+  <details class="card"><summary>Змінити дані або статус</summary>
+  <form method="post" action="/cars/{{ car.id }}/save">{{ hidden() }}{% include "_car_fields.html" %}
+    <div class="fields"><label>Статус<select name="status">{{ options(STATUS, car.status) }}</select></label></div>
+    <p class="fine">«Простій» і «продано» завершують оренду сьогоднішнім днем.</p>
+    <button class="btn">Зберегти</button></form></details>
+  <dl>{% for k, v in [("Рік", car.year), ("VIN", car.vin), ("Трекер", car.tracker_phone), ("Ключі", car.keys_note), ("Нотатки", car.notes)] if v %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+</section>
+</div>
+<div class="row2 even">
+<section><h2>Останні оплати</h2><ul class="list">
+{% for p in pays %}<li><a href="/payments?month={{ p.date.strftime("%Y-%m") }}&amp;edit={{ p.id }}#form">{{ p.date|day }}</a><b>{{ p.amount|money(p.currency) }}</b><small>{{ METHOD[p.method] }}{% if p.driver %} · {{ p.driver.name }}{% endif %}{% if p.note %} · {{ p.note }}{% endif %}</small></li>{% else %}<li>Оплат ще немає.</li>{% endfor %}</ul></section>
+<section><h2>Останні витрати</h2><ul class="list">
+{% for x in exps %}<li><a href="/expenses?month={{ x.date.strftime("%Y-%m") }}&amp;edit={{ x.id }}#form">{{ x.date|day }}</a><b>{{ x.amount|money }}</b><small>{{ CATEGORIES.get(x.category, x.category) }}{% if x.description %}: {{ x.description }}{% endif %}{% if x.photo_file_id %} · <a href="/receipt/expense/{{ x.id }}" target="_blank">чек</a>{% endif %}</small></li>{% else %}<li>Витрат ще немає.</li>{% endfor %}</ul></section>
+</div>
+{% endblock %}

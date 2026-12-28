@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Вхід{% endblock %}
+{% block gate %}
+<h1>Автопарк</h1>
+<p>Відкрийте бота в Telegram і надішліть <b>/site</b>. Він дасть код для входу.</p>
+{% if error %}<div class="flash bad" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/login">
+  <label>Код з бота<input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="1234 5678" maxlength="12" required autofocus></label>
+  <button class="btn">Увійти</button>
+</form>
+{% if bot %}<p class="mute"><a href="https://t.me/{{ bot }}">Відкрити бота @{{ bot }}</a></p>{% endif %}
+{% endblock %}

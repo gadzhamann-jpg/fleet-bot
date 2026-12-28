@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "macros.html" import hidden, post, month_nav with context %}
+{% block title %}{{ inv.name }}{% endblock %}
+{% block main %}
+<header class="head"><div><p class="crumb"><a href="/investors?month={{ month }}">Інвестори</a></p><h1>{{ inv.name }}</h1>{{ month_nav("/investors/%d"|format(inv.id)) }}</div></header>
+<div class="scroll"><table class="stack"><thead><tr><th>Авто</th><th>Оренда</th><th>Витрати</th><th>Комісія</th><th>{{ "Чистий дохід" if inv.is_own else "До виплати" }}</th></tr></thead><tbody>
+{% for ln in st.lines %}<tr><td data-l="Авто"><a href="/cars/{{ ln.car.id }}">{{ ln.car.model }} · {{ ln.car.plate }}</a></td><td data-l="Оренда" class="n">{{ money2(ln.income, ln.income_usd) }}</td><td data-l="Витрати" class="n">{{ ln.expenses|money }}</td><td data-l="Комісія" class="n">{{ ln.fee|money }}</td><td data-l="Разом" class="n"><b>{{ money2(ln.net, ln.net_usd) }}</b></td></tr>{% else %}<tr><td colspan="5">Авто немає.</td></tr>{% endfor %}
+</tbody>{% if st.lines %}<tfoot><tr><td>Разом</td><td data-l="Оренда" class="n">{{ money2(st.income, st.income_usd) }}</td><td data-l="Витрати" class="n">{{ st.expenses|money }}</td><td data-l="Комісія" class="n">{{ st.fee|money }}</td><td data-l="Разом" class="n">{{ money2(st.payable, st.payable_usd) }}</td></tr></tfoot>{% endif %}</table></div>
+<div class="row2 even">
+{% if not inv.is_own %}
+<section>
+<h2>Виплата за {{ (month|month)|lower }}</h2>
+<p>{% if (st.paid or st.paid_usd) %}Уже виплачено {{ money2(st.paid, st.paid_usd) }}. {% endif %}{% if st.remaining > 0 or st.remaining_usd > 0 %}Залишилось <b>{{ money2([st.remaining, 0]|max, [st.remaining_usd, 0]|max) }}</b>.{% else %}Виплачувати нічого.{% endif %}</p>
+<form method="post" action="/investors/{{ inv.id }}/payout" class="card">{{ hidden() }}<input type="hidden" name="month" value="{{ month }}"><div class="fields">
+<label>Виплатив, грн<input name="uah" inputmode="numeric" value="{{ st.remaining if st.remaining > 0 }}"></label>
+<label>Виплатив, $<input name="usd" inputmode="numeric" value="{{ st.remaining_usd if st.remaining_usd > 0 }}"></label>
+<label>Дата<input type="date" name="date" required value="{{ today }}" max="{{ today }}"></label></div><button class="btn">Записати виплату</button></form>
+<h2>Історія виплат</h2><ul class="list">{% for p in payouts %}<li><span>{{ p.paid_at|day }}, за {{ (p.month|month)|lower }}</span><b>{{ p.amount|money(p.currency) }}</b><small>{{ post("/payouts/%d/delete"|format(p.id), "Видалити запис", "Видалити запис про виплату %s?"|format(p.amount|money(p.currency))) }}</small></li>{% else %}<li>Виплат ще не записано.</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<section>
+<h2>Витрати за місяць</h2><ul class="list">{% for x in exps %}<li><a href="/cars/{{ x.car_id }}">{{ x.car.model }}</a><b>{{ x.amount|money }}</b><small>{{ x.date|day }} · {{ CATEGORIES.get(x.category, x.category) }}{% if x.description %}: {{ x.description }}{% endif %}{% if x.photo_file_id %} · <a href="/receipt/expense/{{ x.id }}" target="_blank">чек</a>{% endif %}</small></li>{% else %}<li>Витрат за рахунок інвестора немає.</li>{% endfor %}</ul>
+{% if not inv.is_own %}<p class="mute">{% if linked %}Бачить свої авто в боті: {{ linked }}.{% else %}Ще не підключений до бота. Запрошення: бот → Інвестори → {{ inv.name }}.{% endif %}</p>{% endif %}
+<details class="card"><summary>Змінити дані інвестора</summary><form method="post" action="/investors/save">{{ hidden() }}<input type="hidden" name="id" value="{{ inv.id }}">{% include "_inv_fields.html" %}<button class="btn">Зберегти</button></form></details>
+</section></div>
+{% endblock %}

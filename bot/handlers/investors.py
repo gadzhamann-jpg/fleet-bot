@@ -7,8 +7,8 @@ from aiogram.types import CallbackQuery, Message
 
 from ..db import Session
 from ..keyboards import BTN_DEBT, BTN_INV, CANCEL_ROW, ikb
-from ..models import Investor, Payout
-from ..services import debtors, list_investors, statement
+from ..models import Investor
+from ..services import debtors, list_investors, record_payout, statement
 from ..texts import debtors_text, statement_text
 from ..util import is_usd, money, money2, month_title, parse_amount, shift_month
 from .common import today
@@ -103,13 +103,7 @@ async def _record_payout(fleet_id: int, inv_id: int, month: str, amount: int, ui
                          currency: str = "UAH"):
     async with Session() as s:
         inv = await s.get(Investor, inv_id)
-        st = await statement(s, inv, month)
-        if currency == "USD":
-            snap = dict(income=st.income_usd, expenses=0, fee=0)
-        else:
-            snap = dict(income=st.income, expenses=st.expenses, fee=st.fee)
-        s.add(Payout(fleet_id=fleet_id, investor_id=inv_id, month=month, amount=amount,
-                     currency=currency, paid_at=today(), created_by=uid, **snap))
+        await record_payout(s, inv, month, amount, currency, today(), uid)
         await s.commit()
 
 

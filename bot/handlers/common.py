@@ -123,11 +123,12 @@ async def cancel_cb(c: CallbackQuery, state: FSMContext):
 async def more(m: Message):
     await m.answer(
         "<b>Додатково</b>\n\n"
+        "/site — сайт для роботи з комп'ютера\n"
         "/addcar — додати нове авто\n"
         "/import — завантажити дані з Google-таблиці (CSV або XLSX)\n"
         "/adduser — дати доступ помічнику\n"
         "/rate — курс долара (для окупності)\n"
         "/myid — мій Telegram ID\n"
         "/help — інструкція",
-        reply_markup=ikb([[("🤖 Бот для водіїв", "dr_home")], [("➕ Додати авто", "addcar")]]),
+        reply_markup=ikb([[("🖥 Сайт", "site")], [("🤖 Бот для водіїв", "dr_home")], [("➕ Додати авто", "addcar")]]),
     )

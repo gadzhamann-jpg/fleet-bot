@@ -1,0 +1,14 @@
+<div class="scroll"><table class="stack">
+<thead><tr><th>Авто</th><th>Номер</th><th>Водій</th><th>Інвестор</th><th>Оренда</th><th>Оплата</th><th>Окупність</th><th>Страховка до</th></tr></thead>
+<tbody>
+{% for x in rows %}<tr>
+  <td data-l="Авто"><a href="/cars/{{ x.car.id }}"><b>{{ x.car.model }}</b></a></td>
+  <td data-l="Номер" class="n">{{ x.car.plate }}</td>
+  <td data-l="Водій">{% if x.rental %}<a href="/drivers/{{ x.rental.driver_id }}">{{ x.rental.driver.name }}</a>{% else %}<span class="mute">немає</span>{% endif %}</td>
+  <td data-l="Інвестор">{% if x.car.investor %}<a href="/investors/{{ x.car.investor_id }}">{{ x.car.investor.name }}</a>{% else %}<span class="mute">не вказано</span>{% endif %}</td>
+  <td data-l="Оренда" class="n">{% if x.rental %}{{ x.rental.rent_amount|money(x.rental.currency) }}/{{ "міс" if x.rental.period == "month" else "тиж" }}{% endif %}</td>
+  <td data-l="Оплата">{{ pay_state(x.car, x.debt) }}</td>
+  <td data-l="Окупність">{{ payback(x.pct) }}</td>
+  <td data-l="Страховка до" class="n">{{ insurance(x.car, x.left) }}</td>
+</tr>{% else %}<tr><td colspan="8">Авто ще немає.</td></tr>{% endfor %}
+</tbody></table></div>

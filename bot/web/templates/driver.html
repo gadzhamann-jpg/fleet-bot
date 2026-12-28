@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "macros.html" import hidden with context %}
+{% block title %}{{ driver.name }}{% endblock %}
+{% block main %}
+<header class="head"><div><p class="crumb"><a href="/drivers">Водії</a></p><h1>{{ driver.name }}</h1><p class="mute">{% if linked %}Підключений до бота: {{ linked }}{% else %}Ще не підключений до бота. Запрошення: бот → Ще → Бот для водіїв.{% endif %}</p></div></header>
+<div class="row2 even"><section><h2>Дані водія</h2>
+<form method="post" action="/drivers/{{ driver.id }}/save" class="card">{{ hidden() }}<div class="fields"><label>Прізвище та ім'я<input name="name" maxlength="120" required value="{{ driver.name }}"></label><label>Телефон<input name="phone" type="tel" maxlength="32" value="{{ driver.phone or "" }}"></label><label>Нотатки<input name="notes" maxlength="1000" value="{{ driver.notes or "" }}"></label></div><button class="btn">Зберегти</button></form>
+<h2>Оренда</h2><ul class="list">{% for r in rentals %}<li><a href="/cars/{{ r.car_id }}">{{ r.car.model }} · {{ r.car.plate }}</a><b>{{ r.rent_amount|money(r.currency) }}</b><small>{{ r.start_date|day }} – {{ r.end_date|day if r.end_date else "зараз" }}, за {{ PERIOD[r.period] }}</small></li>{% else %}<li>Оренд немає.</li>{% endfor %}</ul></section>
+<section><h2>Оплати</h2><ul class="list">{% for p in pays %}<li><a href="/payments?month={{ p.date.strftime("%Y-%m") }}&amp;edit={{ p.id }}#form">{{ p.date|day }}</a><b>{{ p.amount|money(p.currency) }}</b><small>{{ p.car.model }} · {{ METHOD[p.method] }}</small></li>{% else %}<li>Записаних на цього водія оплат немає. Оплати з таблиці прив'язані лише до авто.</li>{% endfor %}</ul></section></div>
+{% endblock %}

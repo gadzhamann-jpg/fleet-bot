@@ -138,6 +138,50 @@ async def _confirmed(msg: Message, bot: Bot, cl: PaymentClaim, p: Payment):
     await _notify(bot, cl.tg_id, f"✅ Оплату {money(p.amount, p.currency)} зараховано. Дякуємо!")
 
 
+# The three decisions below are also used by the web panel. False: somebody has already decided.
+
+async def confirm_claim(bot: Bot, claim_id: int, uid: int) -> bool:
+    res = await _confirm(claim_id, uid)
+    if res:
+        cl, p = res
+        await _notify(bot, cl.tg_id, f"✅ Оплату {money(p.amount, p.currency)} зараховано. Дякуємо!")
+    return bool(res)
+
+
+async def duplicate_claim(bot: Bot, claim_id: int, payment_id: int, uid: int) -> bool:
+    if not await _decide(claim_id, uid, ClaimStatus.CONFIRMED):
+        return False
+    async with Session() as s:
+        cl = await s.get(PaymentClaim, claim_id)
+        p = await s.get(Payment, payment_id)
+        cl.payment_id = payment_id
+        await s.commit()
+    amount = money(p.amount, p.currency) if p else money(cl.amount, cl.currency)
+    await _notify(bot, cl.tg_id, f"✅ Оплату {amount} зараховано. Дякуємо!")
+    return True
+
+
+async def reject_claim(bot: Bot, claim_id: int, uid: int) -> bool:
+    if not await _decide(claim_id, uid, ClaimStatus.REJECTED):
+        return False
+    async with Session() as s:
+        cl = await s.get(PaymentClaim, claim_id)
+    await _notify(bot, cl.tg_id, f"❌ Менеджер не підтвердив оплату {money(cl.amount, cl.currency)} "
+                                 f"від {fmt_date(cl.date)}. Зв'яжіться з ним, будь ласка.")
+    return True
+
+
+async def close_issue(bot: Bot, issue_id: int) -> bool:
+    async with Session() as s:
+        x = await _issue(s, issue_id)
+        if not x or x.status == IssueStatus.DONE:
+            return False
+        x.status = IssueStatus.DONE
+        await s.commit()
+    await _notify(bot, x.tg_id, f"✅ Проблему вирішено: «{e(x.text[:80])}»")
+    return True
+
+
 @router.callback_query(F.data.startswith("cl_ok:"))
 async def claim_ok(c: CallbackQuery, bot: Bot):
     claim_id = int(c.data.split(":")[1])
@@ -153,31 +197,20 @@ async def claim_ok(c: CallbackQuery, bot: Bot):
 async def claim_dup(c: CallbackQuery, bot: Bot):
     """The manager had already recorded this payment by hand: tell the driver, add nothing."""
     _, claim_id, payment_id = c.data.split(":")
-    if not await _decide(int(claim_id), c.from_user.id, ClaimStatus.CONFIRMED):
+    if not await duplicate_claim(bot, int(claim_id), int(payment_id), c.from_user.id):
         return await _already(c, int(claim_id))
-    async with Session() as s:
-        cl = await s.get(PaymentClaim, int(claim_id))
-        p = await s.get(Payment, int(payment_id))
-        cl.payment_id = int(payment_id)
-        await s.commit()
     await c.answer("Готово, другого запису не буде", show_alert=True)
     await _drop_buttons(c)
-    amount = money(p.amount, p.currency) if p else money(cl.amount, cl.currency)
-    await _notify(bot, cl.tg_id, f"✅ Оплату {amount} зараховано. Дякуємо!")
 
 
 @router.callback_query(F.data.startswith("cl_no:"))
 async def claim_no(c: CallbackQuery, bot: Bot):
     claim_id = int(c.data.split(":")[1])
-    if not await _decide(claim_id, c.from_user.id, ClaimStatus.REJECTED):
+    if not await reject_claim(bot, claim_id, c.from_user.id):
         return await _already(c, claim_id)
-    async with Session() as s:
-        cl = await s.get(PaymentClaim, claim_id)
     await c.answer("Відхилено, водія повідомлено")
     await _drop_buttons(c)
     await c.message.answer("❌ Оплату не зараховано, водія повідомлено.")
-    await _notify(bot, cl.tg_id, f"❌ Менеджер не підтвердив оплату {money(cl.amount, cl.currency)} "
-                                 f"від {fmt_date(cl.date)}. Зв'яжіться з ним, будь ласка.")
 
 
 class ClaimAmount(StatesGroup):
@@ -279,13 +312,6 @@ async def issue_seen(c: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("iss_done:"))
 async def issue_done(c: CallbackQuery, bot: Bot):
-    async with Session() as s:
-        x = await _issue(s, int(c.data.split(":")[1]))
-        fresh = x is not None and x.status != IssueStatus.DONE
-        if fresh:
-            x.status = IssueStatus.DONE
-            await s.commit()
+    fresh = await close_issue(bot, int(c.data.split(":")[1]))
     await c.answer("Закрито, водія повідомлено" if fresh else "Вже закрито раніше")
     await _drop_buttons(c)
-    if fresh:
-        await _notify(bot, x.tg_id, f"✅ Проблему вирішено: «{e(x.text[:80])}»")
