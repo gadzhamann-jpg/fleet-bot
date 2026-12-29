@@ -1,0 +1,4 @@
+<div class="fields"><label>Ім'я<input name="name" maxlength="120" required value="{{ inv.name if inv }}"></label>
+<label>Телефон<input name="phone" type="tel" maxlength="32" value="{{ inv.phone or "" if inv }}"></label>
+<label>Комісія за авто на місяць, грн<input name="fee" inputmode="numeric" placeholder="{{ default_fee }}" value="{{ inv.fee_per_car if inv and inv.fee_per_car is not none }}"></label>
+<label class="check"><input type="checkbox" name="is_own" value="1"{% if inv and inv.is_own %} checked{% endif %}>Це мої власні авто, без комісії</label></div>

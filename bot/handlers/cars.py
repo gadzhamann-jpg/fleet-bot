@@ -1,4 +1,3 @@
-import datetime as dt
 from html import escape as e
 
 from aiogram import F, Router
@@ -6,12 +5,14 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from ..db import Session
 from ..keyboards import BTN_CARS, CANCEL_ROW, SKIP_KB, car_picker, ikb
-from ..models import Car, CarStatus, Driver, Fleet, Investor, Rental, RentPeriod
-from ..services import car_stats, current_rental, find_cars, get_car, list_cars
+from ..models import Car, CarStatus, Fleet, Investor
+from ..services import (
+    assign_driver, car_stats, change_rent, current_rental, find_cars, get_car, list_cars, set_status,
+)
 from ..texts import STATUS, car_card, fmt_date
 from ..util import is_usd, money, normalize_plate, parse_amount, parse_user_date
 from .common import today
@@ -76,11 +77,7 @@ async def status_set(c: CallbackQuery):
     _, cid, st = c.data.split(":")
     async with Session() as s:
         car = await get_car(s, int(cid))
-        car.status = st
-        if st in (CarStatus.IDLE, CarStatus.SOLD):
-            r = current_rental(car)
-            if r:
-                r.end_date = today()
+        await set_status(car, st, today())
         await s.commit()
     await c.answer("Збережено")
     await send_card(c.message, int(cid), edit=True)
@@ -147,10 +144,7 @@ async def drv_end(c: CallbackQuery):
     cid = int(c.data.split(":")[1])
     async with Session() as s:
         car = await get_car(s, cid)
-        r = current_rental(car)
-        if r:
-            r.end_date = today()
-        car.status = CarStatus.IDLE
+        await set_status(car, CarStatus.IDLE, today())
         await s.commit()
     await c.answer("Готово")
     await c.message.edit_text("✅ Оренду завершено, авто у простої.")
@@ -220,27 +214,11 @@ async def drv_period(c: CallbackQuery, state: FSMContext, fleet_id: int):
     period = c.data.split(":")[1]
     async with Session() as s:
         car = await get_car(s, d["car_id"])
-        r = current_rental(car)
-        if d.get("rent_only") and r:
-            r.end_date = today() - dt.timedelta(days=1)
-            s.add(Rental(fleet_id=fleet_id, car_id=car.id, driver_id=r.driver_id, start_date=today(),
-                         rent_amount=d["rent"], period=period, currency=d.get("currency", "UAH"),
-                         deposit=r.deposit))
+        cur = d.get("currency", "UAH")
+        if d.get("rent_only") and current_rental(car):
+            await change_rent(s, car, d["rent"], cur, period, today())
         else:
-            if r:
-                r.end_date = today()
-            drv = (await s.execute(select(Driver).where(
-                Driver.fleet_id == fleet_id, func.lower(Driver.name) == d["name"].lower()))).scalars().first()
-            if drv is None:
-                drv = Driver(fleet_id=fleet_id, name=d["name"], phone=d.get("phone"))
-                s.add(drv)
-                await s.flush()
-            elif d.get("phone"):
-                drv.phone = d["phone"]
-            drv.active = True
-            s.add(Rental(fleet_id=fleet_id, car_id=car.id, driver_id=drv.id, start_date=today(),
-                         rent_amount=d["rent"], period=period, currency=d.get("currency", "UAH")))
-        car.status = CarStatus.ACTIVE
+            await assign_driver(s, car, d["name"], d.get("phone"), d["rent"], cur, period, today())
         await s.commit()
     await c.message.edit_text("✅ Збережено.")
     await send_card(c.message, d["car_id"])

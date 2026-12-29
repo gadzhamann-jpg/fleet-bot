@@ -18,10 +18,11 @@ from .db import Session, init_db
 from .fixes import apply_fixes
 from .handlers import (
     admin, cars, common, driver_access, driver_requests, driver_view, expenses, investor_view, investors,
-    invites, payments,
+    invites, payments, site,
 )
 from .importer import import_sheet, read_rows
 from .models import Car
+from .web import start_web
 
 SEED = Path(__file__).resolve().parent.parent / "data" / "uzhva_avto.csv"
 log = logging.getLogger("fleet")
@@ -59,7 +60,7 @@ def build_dispatcher(fleet_id: int) -> Dispatcher:
     manager.message.filter(common.RoleFilter("manager"))
     manager.callback_query.filter(common.RoleFilter("manager"))
     manager.include_routers(common.router, admin.router, alerts_router, invites.router,
-                            driver_access.router, driver_requests.router,
+                            driver_access.router, driver_requests.router, site.router,
                             payments.router, expenses.router, investors.router, cars.router)
 
     # Investor: read-only view of their own cars.
@@ -87,6 +88,7 @@ async def set_commands(bot: Bot, fleet_id: int):
     ])
     full = [
         BotCommand(command="start", description="Головне меню"),
+        BotCommand(command="site", description="Вхід на сайт"),
         BotCommand(command="help", description="Інструкція"),
         BotCommand(command="alerts", description="Нагадування зараз"),
         BotCommand(command="addcar", description="Додати авто"),
@@ -114,7 +116,12 @@ async def main():
     asyncio.create_task(alert_loop(bot, fleet_id))
     asyncio.create_task(monthly_reports_loop(bot, fleet_id))
     asyncio.create_task(driver_reminders_loop(bot, fleet_id))
-    await dp.start_polling(bot)
+    web = await start_web(bot, fleet_id)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        if web:
+            await web.cleanup()
 
 
 if __name__ == "__main__":

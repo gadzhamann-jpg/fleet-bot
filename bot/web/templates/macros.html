@@ -1,0 +1,68 @@
+{% macro hidden(to=None) %}
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="once" value="{{ once }}"><input type="hidden" name="here" value="{{ here }}"><input type="hidden" name="back" value="{{ to or here }}">
+{%- endmacro %}
+
+{% macro post(action, label, ask=None, cls="link", to=None, extra={}) %}
+<form method="post" action="{{ action }}" class="inline"{% if ask %} data-ask="{{ ask }}"{% endif %}>{{ hidden(to) }}
+{%- for k, v in extra.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor -%}
+<button class="{{ cls }}">{{ label }}</button></form>
+{%- endmacro %}
+
+{% macro month_nav(url, extra="") %}
+<nav class="months" aria-label="Місяць">
+  <a href="{{ url }}?month={{ prev }}{{ extra }}" aria-label="Попередній місяць">←</a>
+  <b>{{ month|month }}</b>
+  <a href="{{ url }}?month={{ next }}{{ extra }}" aria-label="Наступний місяць">→</a>
+  {% if not is_now %}<a class="now" href="{{ url }}?{{ extra[1:] }}">Цей місяць</a>{% endif %}
+</nav>
+{% endmacro %}
+
+{% macro pay_state(car, debt) %}
+{% if car.status != "active" %}<span class="tag idle">{{ STATUS[car.status] }}</span>
+{% elif debt and debt.level == "red" %}<span class="tag bad">{% if debt.last_paid %}{{ debt.days|days }} без оплати{% else %}оплат ще не було{% endif %}</span>
+{% elif debt %}<span class="tag due">час платити</span>
+{% else %}<span class="tag ok">сплачено</span>{% endif %}
+{% endmacro %}
+
+{% macro insurance(car, left) %}
+{% if car.insurance_until %}<span{% if left <= 14 %} class="warn"{% endif %}>{{ car.insurance_until|day }}{% if left < 0 %} · закінчилась{% elif left == 0 %} · сьогодні{% elif left <= 14 %} · ще {{ left|days }}{% endif %}</span>
+{% else %}<span class="mute">не вказана</span>{% endif %}
+{% endmacro %}
+
+{% macro payback(pct) %}
+{% if pct is not none %}<div class="pb"><i><s style="width:{{ [[pct, 0]|max, 100]|min }}%"></s></i>{{ pct }}%</div>{% else %}<span class="mute">немає ціни</span>{% endif %}
+{% endmacro %}
+
+{% macro car_select(cars, selected=None) %}
+<label>Авто<select name="car" required>
+  <option value="">Оберіть авто</option>
+  {% for c in cars if c.status != "sold" or c.id == selected %}
+  <option value="{{ c.id }}"{% if c.id == selected %} selected{% endif %}>{{ c.model }} · {{ c.plate }}{% for r in c.rentals if not r.end_date %}{% if loop.last %} · {{ r.driver.name }}{% endif %}{% endfor %}</option>
+  {% endfor %}
+</select></label>
+{% endmacro %}
+
+{% macro options(items, selected) %}
+{% for k, v in items.items() %}<option value="{{ k }}"{% if k == selected %} selected{% endif %}>{{ v }}</option>{% endfor %}
+{% endmacro %}
+
+{% macro claims_block(claims, to=None) %}
+{% if claims %}
+<section class="todo">
+  <h2>Водії повідомили про оплату</h2>
+  {% for x in claims %}{% set c = x.claim %}
+  <div class="ask">
+    <p><b>{{ c.amount|money(c.currency) }}</b> · {{ METHOD[c.method] }} · {{ c.date|day }}<br>
+    {{ c.driver.name }}, {{ c.car.model }} · {{ c.car.plate }}
+    {% if c.receipt %} · <a href="/receipt/claim/{{ c.id }}" target="_blank">чек</a>{% endif %}
+    {% if x.same %}<br><span class="warn">Уже записано {{ x.same.amount|money(x.same.currency) }} за {{ x.same.date|day }}. Якщо це ті самі гроші, натисніть «Вже записано».</span>{% endif %}</p>
+    <div class="acts">
+      {{ post("/claims/%d/ok"|format(c.id), "Підтвердити", cls="btn") }}
+      {% if x.same %}{{ post("/claims/%d/dup"|format(c.id), "Вже записано", cls="btn ghost", extra={"payment": x.same.id}) }}{% endif %}
+      {{ post("/claims/%d/no"|format(c.id), "Не отримав", "Відхилити оплату? Водій отримає повідомлення.", cls="btn ghost") }}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% endmacro %}

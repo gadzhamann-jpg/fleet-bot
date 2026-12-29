@@ -29,5 +29,10 @@ FLEET_NAME = os.getenv("FLEET_NAME", "Автопарк Андрія")
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Kyiv"))
 ALERT_HOUR = int(os.getenv("ALERT_HOUR", "10"))           # daily alerts at 10:00 Kyiv
 INSURANCE_WARN_DAYS = int(os.getenv("INSURANCE_WARN_DAYS", "14"))
+# Web panel. On Railway the domain appears by itself after Settings → Networking → Generate Domain.
+_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
+WEB_URL = (os.getenv("WEB_URL") or (f"https://{_domain}" if _domain else "")).rstrip("/")
+PORT = int(os.getenv("PORT") or "8080")
+
 # On the 1st of the month send each linked investor last month's report
 INVESTOR_MONTHLY_REPORT = os.getenv("INVESTOR_MONTHLY_REPORT", "1") not in ("0", "false", "no")

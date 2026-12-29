@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Вхід{% endblock %}
+{% block gate %}
+<h1>Автопарк</h1>
+<p>Увійти на сайт на цьому пристрої? Вхід діятиме 30 днів.</p>
+<form method="post" action="/enter"><input type="hidden" name="t" value="{{ token }}"><button class="btn">Увійти</button></form>
+{% endblock %}

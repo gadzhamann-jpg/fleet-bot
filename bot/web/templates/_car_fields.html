@@ -1,0 +1,17 @@
+<div class="fields">
+  <label>Марка, модель, колір<input name="model" maxlength="80" required value="{{ car.model if car }}"></label>
+  <label>Номер<input name="plate" maxlength="20" required value="{{ car.plate if car }}"></label>
+  <label>Інвестор<select name="investor" data-new="investor_name">
+    <option value="">Не вказано</option>
+    {% for i in investors %}<option value="{{ i.id }}"{% if car and car.investor_id == i.id %} selected{% endif %}>{{ i.name }}{% if i.is_own %} (свої){% endif %}</option>{% endfor %}
+    <option value="new">Новий інвестор…</option></select></label>
+  <label data-for="investor_name">Ім'я нового інвестора<input name="investor_name" maxlength="120"></label>
+  <label>Страховка до<input type="date" name="insurance_until" value="{{ car.insurance_until or "" if car }}"></label>
+  <label>Рік<input name="year" inputmode="numeric" maxlength="4" value="{{ car.year or "" if car }}"></label>
+  <label>Ціна купівлі, грн<input name="purchase_uah" inputmode="numeric" value="{{ car.purchase_uah or "" if car }}"></label>
+  <label>Ціна купівлі, $<input name="purchase_usd" inputmode="numeric" value="{{ car.purchase_usd or "" if car }}"></label>
+  <label>VIN<input name="vin" maxlength="32" value="{{ car.vin or "" if car }}"></label>
+  <label>Номер трекера<input name="tracker_phone" maxlength="32" value="{{ car.tracker_phone or "" if car }}"></label>
+  <label>Ключі<input name="keys_note" maxlength="60" value="{{ car.keys_note or "" if car }}"></label>
+  <label>Нотатки<input name="notes" maxlength="1000" value="{{ car.notes or "" if car }}"></label>
+</div>

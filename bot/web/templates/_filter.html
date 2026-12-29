@@ -1,0 +1,2 @@
+<form method="get" class="filter"><input type="hidden" name="month" value="{{ month }}">
+<label>Показати<select name="car" data-submit><option value="">усі авто</option>{% for c in cars %}<option value="{{ c.id }}"{% if c.id == car_id %} selected{% endif %}>{{ c.model }} · {{ c.plate }}</option>{% endfor %}</select></label><noscript><button class="btn ghost">Показати</button></noscript></form>

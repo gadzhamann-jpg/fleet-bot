@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% from "macros.html" import hidden, pay_state, insurance, payback with context %}
+{% block title %}Авто{% endblock %}
+{% block main %}
+<header class="head"><h1>Авто</h1>{% if sold %}<a href="/cars{{ "" if show_sold else "?sold=1" }}">{{ "Сховати продані" if show_sold else "Показати продані (%d)"|format(sold) }}</a>{% endif %}</header>
+<details class="card"><summary>Додати авто</summary>
+<form method="post" action="/cars/add">{{ hidden() }}{% include "_car_fields.html" %}<button class="btn">Додати</button></form></details>
+{% include "_cars.html" %}
+{% endblock %}

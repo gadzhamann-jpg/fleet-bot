@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · {{ FLEET_NAME }}</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/fonts.css?{{ version }}">
+<link rel="stylesheet" href="/static/style.css?{{ version }}">
+<script src="/static/app.js?{{ version }}" defer></script>
+</head>
+<body>
+{% if user %}
+<div class="app">
+<aside class="side">
+  <b>Автопарк</b>
+  <nav aria-label="Розділи">
+  {% for url, name in [("/", "Огляд"), ("/cars", "Авто"), ("/payments", "Платежі"), ("/expenses", "Витрати"), ("/investors", "Інвестори"), ("/drivers", "Водії")] %}
+    <a href="{{ url }}"{% if path == url or (url != "/" and path.startswith(url)) %} aria-current="page"{% endif %}>{{ name }}</a>
+  {% endfor %}
+  </nav>
+  <form method="post" action="/logout" class="out"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <span>{{ user.name or "" }}</span><button>Вийти</button></form>
+</aside>
+<main>
+  {% if flash %}<div class="flash {{ flash[0] }}" role="status">{{ flash[1] }}</div>{% endif %}
+  {% block main %}{% endblock %}
+</main>
+</div>
+{% else %}
+<div class="gate">{% block gate %}{% endblock %}</div>
+{% endif %}
+</body>
+</html>

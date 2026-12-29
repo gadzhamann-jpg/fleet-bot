@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "macros.html" import month_nav, pay_state, insurance, payback, claims_block, post with context %}
+{% block title %}Огляд{% endblock %}
+{% block main %}
+<header class="head">
+  <div><h1>Огляд</h1>{{ month_nav("/") }}</div>
+  <div class="acts"><a class="btn ghost" href="/export.xlsx?month={{ month }}">Завантажити Excel</a><a class="btn" href="/payments#form">Записати оплату</a></div>
+</header>
+<div class="kpis">
+  <div><b>{{ money2(income.get("UAH", 0), income.get("USD", 0)) }}</b><span>оренда за місяць</span></div>
+  <div><b>{{ spent|money }}</b><span>ремонти, ТО та інші витрати</span></div>
+  <div><b>{{ fee|money }}</b><span>комісія управління</span></div>
+  <div{% if red %} class="acc"{% endif %}><b>{{ money2(overdue.UAH, overdue.USD) }}</b><span>прострочена оренда на сьогодні</span></div>
+</div>
+{{ claims_block(claims) }}
+{% if issues %}
+<section class="todo">
+  <h2>Проблеми з авто</h2>
+  {% for x in issues %}
+  <div class="ask"><p><b>{{ x.car.model }} · {{ x.car.plate }}</b>, {{ x.driver.name }}, {{ x.date|day }}<br>{{ x.text }}
+    {% for ref in (x.photos or "").split() %} <a href="/receipt/issue/{{ x.id }}/{{ loop.index0 }}" target="_blank">фото {{ loop.index }}</a>{% endfor %}</p>
+    <div class="acts">{{ post("/issues/%d/done"|format(x.id), "Вирішено", "Закрити проблему? Водій отримає повідомлення.", cls="btn ghost") }}</div></div>
+  {% endfor %}
+</section>
+{% endif %}
+<div class="row2">
+  <section>
+    <h2>Дохід від оренди, тис. грн</h2>
+    <div class="chart">
+    {% for m in chart %}<a href="/?month={{ m.month }}" title="{{ m.month|month }}: {{ m.value|money }}"{% if m.month == month %} class="cur"{% endif %}>
+      <span class="col"><i style="height:{{ m.height }}%"><em>{{ m.label }}</em></i></span><small>{{ m.name }}</small></a>{% endfor %}
+    </div>
+    <p class="fine">Долари пораховано за курсом {{ "%g"|format(rate) }}. Останній стовпчик: місяць ще триває.</p>
+  </section>
+  <section>
+    <h2>Потребує уваги сьогодні</h2>
+    <ul class="list">
+    {% for d in debts %}
+      <li><a href="/cars/{{ d.car.id }}">{{ d.car.model }} · {{ d.rental.driver.name }}</a><b{% if d.level == "red" %} class="warn"{% endif %}>{{ d.rental.rent_amount|money(d.rental.currency) }}</b>
+      <small>{% if d.last_paid %}остання оплата {{ d.last_paid|day }}, {{ d.days|days }} тому{% else %}оплат ще не було{% endif %}</small></li>
+    {% endfor %}
+    {% for car, left in ins %}
+      <li><a href="/cars/{{ car.id }}">{{ car.model }} · {{ car.plate }}</a><b{% if left <= 0 %} class="warn"{% endif %}>страховка</b>
+      <small>{% if left < 0 %}закінчилась {{ car.insurance_until|day }}{% elif left == 0 %}закінчується сьогодні{% else %}до {{ car.insurance_until|day }}, ще {{ left|days }}{% endif %}</small></li>
+    {% endfor %}
+    {% if not debts and not ins %}<li>Усі заплатили, страховки чинні.</li>{% endif %}
+    </ul>
+  </section>
+</div>
+<section>
+  <h2>Усі авто</h2>
+  {% include "_cars.html" %}
+</section>
+<section>
+  <h2>Виплати інвесторам, {{ (month|month)|lower }}</h2>
+  <div class="inv">
+  {% for st in sts %}
+    <a href="/investors/{{ st.investor.id }}?month={{ month }}"><span>{{ st.investor.name }}{% if st.investor.is_own %} (свої авто){% endif %}</span>
+    <b>{{ money2(st.payable, st.payable_usd) }}</b>
+    <small>оренда {{ money2(st.income, st.income_usd) }}, витрати {{ st.expenses|money }}{% if st.fee %}, комісія {{ st.fee|money }}{% endif %}</small>
+    {% if not st.investor.is_own and (st.paid or st.paid_usd) %}<small>{% if st.remaining <= 0 and st.remaining_usd <= 0 %}✓ виплачено{% else %}залишок {{ money2(st.remaining, st.remaining_usd) }}{% endif %}</small>{% endif %}</a>
+  {% endfor %}
+  </div>
+</section>
+{% endblock %}
